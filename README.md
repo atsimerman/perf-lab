@@ -17,6 +17,7 @@ with devcontainer support, nothing else.
    - `.env.local` is created from `.env.example` (on the host, by `initializeCommand`)
    - the `app` (Node 26) and `db` (Postgres 19) containers start; `app` waits for a healthy `db`
    - `pnpm install`, `pnpm build` and `pnpm perf-lab migrate` run automatically
+   - the [portless](https://portless.sh) proxy starts on port 1355 (see [Local URLs](#local-urls-portless))
 2. In the container terminal:
 
 ```sh
@@ -195,6 +196,29 @@ Vitest resolves workspace packages to their sources (`source` export condition) 
 build. Store and integration tests create a throwaway schema (`perf_lab_test_*`, via
 `search_path`) and drop it afterwards.
 
+### Local URLs (portless)
+
+Dev servers do not get a fixed port. They run behind a [portless](https://portless.sh) proxy
+inside the `app` container and are reached by name, so nothing in this project claims port
+3000 (or any other app port) on the host, and other projects can keep using it.
+
+```sh
+pnpm exec portless ui.perf-lab <dev command>   # -> http://ui.perf-lab.localhost:1355
+pnpm exec portless list                        # active routes
+```
+
+- The proxy listens on `1355` inside the container. It is the only forwarded port, and
+  `postStartCommand` starts it (idempotent). Each app gets a random internal port
+  (4000–4999) through `PORT`/`HOST`; those ports are not forwarded.
+- `http://portless.localhost:1355` lists the active routes while no app uses that name.
+- `*.localhost` resolves to `127.0.0.1` in browsers and curl without `/etc/hosts` entries, so
+  hosts syncing is off (`PORTLESS_SYNC_HOSTS=0`).
+- Plain HTTP on purpose (`PORTLESS_HTTPS=0`): the proxy runs as `node`, and the host browser
+  would not trust a CA generated inside the container. If port 1355 is taken on the host, the
+  editor forwards another local port. The route still matches, only the URL's port changes.
+- The proxy settings are compose `environment` values (`PORTLESS_PORT`, `PORTLESS_HTTPS`,
+  `PORTLESS_SYNC_HOSTS`), not secrets, so they are not in `.env.local`.
+
 ### Editor
 
 The recommended extensions are Oxc (lint + format on save), Vitest and **TypeScript 7**
@@ -219,6 +243,11 @@ Runtime dependencies and why:
 - `undici`: HTTP/2, wire bytes, ALPN and timings that `fetch` does not expose
 - `node-html-parser`: fast HTML parsing for counting and extracting (no jsdom/cheerio)
 
+Dev-only tools besides the TypeScript/lint/test toolchain:
+
+- `portless`: named `.localhost` URLs for dev servers instead of fixed ports (pre-1.0, pinned
+  per project as its docs recommend; no dependencies)
+
 ## Network and secrets
 
 - The `app` container needs **outbound** network access to reach the target sites. No
@@ -236,6 +265,6 @@ Runtime dependencies and why:
 
 ## Roadmap
 
-- **Phase 3, Nuxt UI** (port 3000 is already forwarded): run list, run detail, compare view and
+- **Phase 3, Nuxt UI** (served through portless as `http://ui.perf-lab.localhost:1355`): run list, run detail, compare view and
   trends per URL and label, reading through the `Store` service.
 - **Phase 4, Lighthouse/Playwright collector**: see the notes in `.devcontainer/Dockerfile`.

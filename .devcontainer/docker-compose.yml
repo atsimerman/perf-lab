@@ -9,6 +9,14 @@ services:
     user: node
     env_file:
       - ../.env.local
+    environment:
+      # portless proxy (dev URLs instead of fixed ports, see README "Local URLs").
+      # Plain HTTP on an unprivileged port: the proxy runs as `node`, and the host
+      # browser would not trust a CA generated inside the container.
+      PORTLESS_PORT: "1355"
+      PORTLESS_HTTPS: "0"
+      # *.localhost resolves to loopback without /etc/hosts entries.
+      PORTLESS_SYNC_HOSTS: "0"
     volumes:
       - ..:/workspaces/perf-lab:cached
       # node_modules live on named volumes: fast, and no host/container binary mismatch.

@@ -9,8 +9,16 @@
   // Runs on the host before compose starts, so `env_file: .env.local` always exists.
   "initializeCommand": "test -f .env.local || cp .env.example .env.local",
   "postCreateCommand": "sudo chown -R node:node node_modules packages/*/node_modules /home/node/.pnpm-store && if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else pnpm install; fi && pnpm build && pnpm perf-lab migrate",
-  // Reserved for the Phase 3 UI. Forwarding is done by the editor, nothing is published.
-  "forwardPorts": [3000],
+  // portless proxy: apps get http://<name>.localhost:1355 on random internal ports, so no
+  // fixed app port (like 3000) is claimed on the host. Starting it is idempotent.
+  "postStartCommand": "pnpm exec portless proxy start",
+  // Only the proxy is forwarded (by the editor; nothing is published).
+  "forwardPorts": [1355],
+  "portsAttributes": {
+    "1355": { "label": "portless", "onAutoForward": "silent" }
+  },
+  // App ports (4000-4999) are reached through the proxy, not forwarded one by one.
+  "otherPortsAttributes": { "onAutoForward": "ignore" },
   "customizations": {
     "vscode": {
       "extensions": ["oxc.oxc-vscode", "vitest.explorer", "TypeScriptTeam.native-preview"],
