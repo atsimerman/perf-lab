@@ -82,3 +82,79 @@ describe("store", () => {
     )
   })
 })
+
+const agg = (median: number) => ({ median, min: median - 1, max: median + 1, p95: median + 1, n: 3 })
+
+const htmlResult = (url: string, ttfbMs: number): CollectorResult => ({
+  url,
+  collector: "html",
+  metrics: { ttfbMs: agg(ttfbMs), contentType: "text/html" },
+  samples: [],
+  error: null,
+})
+
+describe("store catalog and history", () => {
+  // Own schema: the counts below must not see rows from the other tests.
+  layer(Layer.provideMerge(Store.layer, Deps))((it) => {
+    it.effect("lists URLs, labels and numeric metrics, and a metric's history oldest first", () =>
+      Effect.gen(function* () {
+        const store = yield* Store
+        const newRun = (label: string) =>
+          store.createRun({ label, commitSha: null, toolVersion: "0.1.0", userAgent: "ua", config: {} })
+        const ids: Array<number> = []
+        for (const [label, ttfb] of [
+          ["staging", 100],
+          ["prod", 80],
+          ["staging", 120],
+        ] as const) {
+          const id = yield* newRun(label)
+          yield* store.saveResults(id, [
+            htmlResult("https://shop.test/", ttfb),
+            htmlResult("https://shop.test/de/", ttfb * 2),
+            { ...htmlResult("https://shop.test/", 0), collector: "headers", metrics: { xCache: "HIT" } },
+          ])
+          ids.push(id)
+        }
+        // A run where the page failed: no aggregate, so no history point.
+        const failed = yield* newRun("staging")
+        yield* store.saveResults(failed, [{ ...htmlResult("https://shop.test/", 0), metrics: {}, error: "boom" }])
+
+        expect(yield* store.listUrls).toEqual(["https://shop.test/", "https://shop.test/de/"])
+        expect(yield* store.listLabels).toEqual(["prod", "staging"])
+        expect(yield* store.listNumericMetrics).toEqual(["html.ttfbMs"])
+
+        const history = yield* store.metricHistory({
+          url: "https://shop.test/",
+          collector: "html",
+          metric: "ttfbMs",
+          limit: 10,
+        })
+        expect(history.map((p) => [p.runId, p.label, p.value.median])).toEqual([
+          [ids[0], "staging", 100],
+          [ids[1], "prod", 80],
+          [ids[2], "staging", 120],
+        ])
+        expect(history[0]?.createdAt).toBeInstanceOf(Date)
+
+        // `limit` keeps the most recent runs, still returned oldest first.
+        const recent = yield* store.metricHistory({
+          url: "https://shop.test/",
+          collector: "html",
+          metric: "ttfbMs",
+          limit: 2,
+        })
+        expect(recent.map((p) => p.runId)).toEqual([ids[1], ids[2]])
+
+        // A metric that is not numeric yields no points.
+        expect(
+          yield* store.metricHistory({
+            url: "https://shop.test/",
+            collector: "html",
+            metric: "contentType",
+            limit: 10,
+          }),
+        ).toEqual([])
+      }),
+    )
+  })
+})

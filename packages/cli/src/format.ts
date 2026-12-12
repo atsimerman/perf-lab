@@ -1,40 +1,11 @@
 import { styleText } from "node:util"
-import type { AggregatedMetric, MetricValue } from "@perf-lab/core"
-import { isNumericAggregate } from "@perf-lab/core"
+
+export { formatAggregate, formatBytes, formatDelta, formatPct, formatValue } from "@perf-lab/core/format"
 
 type Color = "red" | "green" | "yellow" | "dim" | "bold" | "cyan"
 
 /** Colors only when stdout is a TTY and NO_COLOR is unset (styleText checks the stream). */
 export const color = (format: Color, text: string): string => styleText(format, text)
-
-const group = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 })
-
-export const formatBytes = (bytes: number): string =>
-  Math.abs(bytes) < 1000 ? `${group.format(bytes)} B` : `${group.format(bytes / 1000)} kB`
-
-/** Unit-aware rendering based on the metric name: `*Bytes` and `*Ms`. */
-export const formatValue = (metric: string, value: MetricValue | null | undefined): string => {
-  if (value === null || value === undefined) return "-"
-  if (typeof value !== "number") return value === "" ? '""' : String(value)
-  if (metric.endsWith("Bytes")) return formatBytes(value)
-  if (metric.endsWith("Ms")) return `${group.format(value)} ms`
-  return group.format(value)
-}
-
-export const formatDelta = (metric: string, delta: number | null): string => {
-  if (delta === null) return ""
-  const sign = delta > 0 ? "+" : delta < 0 ? "-" : "±"
-  return `${sign}${formatValue(metric, Math.abs(delta))}`
-}
-
-export const formatPct = (pct: number | null): string => (pct === null ? "" : `${pct > 0 ? "+" : ""}${pct.toFixed(1)}%`)
-
-export const formatAggregate = (metric: string, value: AggregatedMetric): string =>
-  isNumericAggregate(value)
-    ? value.min === value.max
-      ? formatValue(metric, value.median)
-      : `${formatValue(metric, value.median)} (${formatValue(metric, value.min)}–${formatValue(metric, value.max)})`
-    : formatValue(metric, value)
 
 export const formatDate = (date: Date): string => date.toISOString().replace("T", " ").slice(0, 19)
 

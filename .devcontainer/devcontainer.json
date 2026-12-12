@@ -8,7 +8,7 @@
   "shutdownAction": "stopCompose",
   // Runs on the host before compose starts, so `env_file: .env.local` always exists.
   "initializeCommand": "test -f .env.local || cp .env.example .env.local",
-  "postCreateCommand": "sudo chown -R node:node node_modules packages/*/node_modules /home/node/.pnpm-store && if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else pnpm install; fi && pnpm build && pnpm perf-lab migrate",
+  "postCreateCommand": "sudo chown -R node:node node_modules packages/*/node_modules apps/*/node_modules /home/node/.pnpm-store && if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else pnpm install; fi && pnpm build && pnpm perf-lab migrate",
   // portless proxy: apps get http://<name>.localhost:1355 on random internal ports, so no
   // fixed app port (like 3000) is claimed on the host. Starting it is idempotent.
   "postStartCommand": "pnpm exec portless proxy start",
@@ -21,15 +21,15 @@
   "otherPortsAttributes": { "onAutoForward": "ignore" },
   "customizations": {
     "vscode": {
-      "extensions": ["oxc.oxc-vscode", "vitest.explorer", "TypeScriptTeam.native-preview"],
+      "extensions": ["oxc.oxc-vscode", "vitest.explorer", "Vue.volar"],
       "settings": {
         "editor.defaultFormatter": "oxc.oxc-vscode",
         "editor.formatOnSave": true,
         "oxc.enable.oxlint": true,
         "oxc.enable.oxfmt": true,
-        // TypeScript 7 (native) language server with the Effect plugin; see README "Editor".
-        "js/ts.experimental.useTsgo": true,
-        "js/ts.tsdk.path": "./node_modules/typescript/bin",
+        // Editor: TypeScript 6 (classic tsserver) for the Vue plugin and @effect/language-service.
+        // Builds stay on TypeScript 7 via effect-tsgo. See README "Editor".
+        "js/ts.tsdk.path": "./apps/ui/node_modules/typescript/lib",
         "js/ts.tsdk.promptToUseWorkspaceVersion": true
       }
     }

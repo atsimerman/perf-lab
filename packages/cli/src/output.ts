@@ -1,5 +1,5 @@
 import type { PgClient } from "@effect/sql-pg"
-import { type ErrorInfo, messageOf } from "@perf-lab/core"
+import { describeError } from "@perf-lab/core"
 import { Store } from "@perf-lab/store"
 import { type Config, Console, Effect, Layer } from "effect"
 import { Flag } from "effect/cli"
@@ -17,14 +17,6 @@ export const jsonFlag = Flag.Boolean("json").pipe(
 )
 
 export const printJson = (value: unknown) => Console.log(JSON.stringify(value, null, 2))
-
-const isTagged = (error: unknown): error is { readonly _tag: string; readonly message?: unknown } =>
-  typeof error === "object" && error !== null && "_tag" in error && typeof error._tag === "string"
-
-export const describeError = (error: unknown): ErrorInfo =>
-  isTagged(error)
-    ? { _tag: error._tag, message: typeof error.message === "string" ? error.message : messageOf(error) }
-    : { _tag: "UnknownError", message: messageOf(error) }
 
 /**
  * Prints a command's failure (JSON on stdout with `--json`, else red on stderr) and re-fails,

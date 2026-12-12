@@ -148,7 +148,7 @@ describe("run → compare (local fixture server, temp Postgres schema)", () => {
       const run = yield* cli
       const missing = yield* run(["show", "424242", "--json"])
       expect(missing.code).toBe(2)
-      expect(json(missing.stdout)).toEqual({ error: { _tag: "InputError", message: "run #424242 not found" } })
+      expect(json(missing.stdout)).toEqual({ error: { _tag: "RunNotFound", message: "run #424242 not found" } })
       expect((yield* run(["run", "--label", "x", "--json"])).code).toBe(2)
       expect((yield* run(["run", "ftp://nope", "--label", "x"])).code).toBe(2)
     }),

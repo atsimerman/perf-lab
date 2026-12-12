@@ -4,15 +4,18 @@
   "type": "module",
   "scripts": {
     "build": "effect-tsgo tsc -b",
-    "typecheck": "effect-tsgo tsc -b && effect-tsgo tsc -p tsconfig.test.json",
+    "typecheck": "effect-tsgo tsc -b && effect-tsgo tsc -p tsconfig.test.json && pnpm --filter @perf-lab/ui typecheck",
     "perf-lab": "effect-tsgo tsc -b && node packages/cli/dist/bin.js",
     "test": "vitest run",
     "lint": "oxlint",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
-    "prepare": "effect-tsgo patch --typescript"
+    "ui:dev": "pnpm --filter @perf-lab/ui dev",
+    "ui:build": "pnpm --filter @perf-lab/ui build",
+    "ui:start": "pnpm --filter @perf-lab/ui start"
   },
   "devDependencies": {
+    "@effect/language-service": "0.87.5",
     "@effect/platform-node": "4.2.0",
     "@effect/sql-pg": "4.2.0",
     "@effect/tsgo": "0.76.0",
@@ -20,6 +23,7 @@
     "@perf-lab/cli": "workspace:*",
     "@perf-lab/collectors": "workspace:*",
     "@perf-lab/core": "workspace:*",
+    "@perf-lab/reports": "workspace:*",
     "@perf-lab/store": "workspace:*",
     "@types/node": "26.6.11",
     "effect": "4.2.0",

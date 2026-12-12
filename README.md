@@ -6,7 +6,8 @@ DOM size, inline scripts, Fastly cache headers, Nuxt payload size and more.
 
 Collectors measure a page, a runner repeats and aggregates the measurements (median, min,
 max, p95), Postgres stores every run, and the CLI lists, shows and compares runs and checks
-budgets. Built with [Effect](https://effect.website) 4.
+budgets. A Nuxt 4 UI shows the same runs, comparisons and trends in the browser. Built with
+[Effect](https://effect.website) 4.
 
 ## Getting started
 
@@ -23,6 +24,7 @@ with devcontainer support, nothing else.
 ```sh
 pnpm perf-lab run https://example.com/ --runs 3 --label test
 pnpm perf-lab list
+pnpm ui:dev      # UI at http://ui.perf-lab.localhost:1355
 ```
 
 Without VS Code, the devcontainer CLI does the same (`devcontainer up --workspace-folder .`,
@@ -57,7 +59,29 @@ is comparable between runs), `--timeout "15 seconds"`, `--retries 2`, `--collect
 `--budgets file.json`.
 
 Exit codes: **0** ok, **1** budget violated or regression found (with `--fail-on-regression`),
-**2** bad input, config or database error, **130** interrupted.
+**2** bad input, config or database error (`RunNotFound` included), **130** interrupted.
+
+### UI
+
+```sh
+pnpm ui:dev                    # nuxt dev → http://ui.perf-lab.localhost:1355 (through portless)
+pnpm ui:build && pnpm ui:start # production build, served the same way
+```
+
+- **Runs** (`/`): recent runs with URL and failure counts. Pick A and B to compare.
+- **Run** (`/runs/:id`): every metric per URL and collector (median, min–max), the cache
+  status per run, raw samples (attempts, errors) and the redacted run config.
+- **Compare** (`/compare?a=…&b=…&threshold=…`): the CLI's `compare`, with regressions,
+  improvements and budget violations marked. Identical metrics are hidden unless you ask.
+- **Trends** (`/trends?url=…&metric=…`): one metric of one URL across runs, one line per
+  label (median, min–max shaded), with a crosshair tooltip, arrow-key stepping and a data
+  table.
+
+The URL holds all filter state, so views can be shared and bookmarked. Budgets come from the
+repo's `perf-budgets.json` (override with `NUXT_BUDGETS_FILE`). The read API behind the pages
+is plain JSON: `GET /api/runs`, `/api/runs/:id`, `/api/compare`, `/api/catalog`, `/api/trend`.
+Failures answer `{ statusCode, statusMessage: <_tag>, data: { _tag, message } }` with 400
+(bad input), 404 (unknown run) or 503 (database unreachable).
 
 ### Comparing environments
 
@@ -153,12 +177,19 @@ Failures must be a `CollectorError`. They are recorded for that collector only.
 
 ```
 packages/
-  core/        types, tagged errors, PageFetcher service (undici), runner, stats, compare, budgets
+  core/        types, tagged errors, PageFetcher service (undici), runner, stats, compare,
+               budgets, value formatting (`@perf-lab/core/format`, browser-safe)
   collectors/  html, headers, nuxt + the builtinCollectors registry
   store/       Store service on Postgres (@effect/sql-pg), SQL migrations
+  reports/     read models shared by the CLI and the UI: run detail, compare, catalog, trend
   cli/         effect/cli commands, formatting, entry point (NodeRuntime.runMain)
+apps/
+  ui/          Nuxt 4: pages in app/, read-only API in server/ (Nitro), SVG trend chart
 test/          integration test (local HTTP fixture server + temp Postgres schema)
 ```
+
+The CLI's `show`/`compare` and the UI's routes call the same `@perf-lab/reports` functions,
+so both always report the same numbers.
 
 Effect design:
 
@@ -172,21 +203,30 @@ Effect design:
 - **Schema** decodes the budgets file, CLI inputs (`Flag.withSchema`) and DB rows (jsonb).
 - **No exceptions, no `any`**: foreign code is wrapped in `Effect.try`/`tryPromise`;
   `typescript/no-explicit-any` (oxlint) and the Effect diagnostic `anyUnknownInErrorContext`
-  are errors.
+  are errors. The one place that throws is the h3 boundary in the UI, because that is how h3
+  reports an HTTP error.
+- **UI server** (`apps/ui/server/utils/effect.ts`): one `ManagedRuntime` per Nitro process
+  (`Store` + `PgLive` + `NodeServices`), disposed on Nitro's `close` hook. Routes are
+  `defineEffectHandler(event => Effect)`; query strings are decoded with Schema, and the
+  failure's `_tag` picks the status (`InputError` 400, `RunNotFound` 404, `StoreError`/
+  `SqlError`/`ConfigError` 503, anything else 500). A `ManagedRuntime` keeps a failed layer
+  build forever, so after one (e.g. Postgres down on the first request) the runtime is
+  replaced and the next request tries again.
 
 Database: tables `runs` (label, commit, timestamps, tool version, user agent, redacted config as
 `jsonb`) and `results` (one row per run × URL × collector: aggregated `metrics` and raw
 `samples` as `jsonb`, `error`). Migrations are plain SQL in
 `packages/store/src/migrations/`, applied by the Effect SQL `Migrator`
-(table `effect_sql_migrations`). To add one, create `0002_<name>.ts` and register it in
-`migrations/index.ts`.
+(table `effect_sql_migrations`). To add one, create `000N_<name>.ts` and register it in
+`migrations/index.ts`. `DATABASE_URL` selects the database, and the optional
+`PERF_LAB_SCHEMA` sets the `search_path` (the UI e2e test uses it for a throwaway schema).
 
 ## Development
 
 ```sh
 pnpm build        # effect-tsgo tsc -b (TypeScript 7 + Effect diagnostics)
-pnpm typecheck    # build + type-check the tests
-pnpm test         # Vitest (+ @effect/vitest); store and integration tests use the compose db
+pnpm typecheck    # build + tests + UI (vue-tsc on TS 6, then TS 7 + Effect diagnostics on server/)
+pnpm test         # Vitest (+ @effect/vitest); store, integration and UI e2e tests use the compose db
 pnpm lint         # oxlint
 pnpm fmt          # oxfmt (fmt:check in CI)
 ```
@@ -196,6 +236,13 @@ Vitest resolves workspace packages to their sources (`source` export condition) 
 build. Store and integration tests create a throwaway schema (`perf_lab_test_*`, via
 `search_path`) and drop it afterwards.
 
+The UI e2e test (`apps/ui/test/e2e.test.ts`) runs `nuxt build` into `.nuxt-e2e`/`.output-e2e`
+(so it can run while `pnpm ui:dev` is up, ~10 s), seeds a throwaway schema and starts the
+production server three times: healthy, with an unreachable database (503) and with a database
+that comes back after the first request (recovery without restart). It checks the API, the
+error statuses and the server-rendered pages. `nuxt dev` and Nitro resolve the workspace
+packages to their sources too, so package edits reload without `pnpm build`.
+
 ### Local URLs (portless)
 
 Dev servers do not get a fixed port. They run behind a [portless](https://portless.sh) proxy
@@ -203,7 +250,8 @@ inside the `app` container and are reached by name, so nothing in this project c
 3000 (or any other app port) on the host, and other projects can keep using it.
 
 ```sh
-pnpm exec portless ui.perf-lab <dev command>   # -> http://ui.perf-lab.localhost:1355
+pnpm ui:dev                                    # -> http://ui.perf-lab.localhost:1355
+pnpm exec portless <name> <dev command>        # any other dev server -> http://<name>.localhost:1355
 pnpm exec portless list                        # active routes
 ```
 
@@ -221,12 +269,19 @@ pnpm exec portless list                        # active routes
 
 ### Editor
 
-The recommended extensions are Oxc (lint + format on save), Vitest and **TypeScript 7**
-(`TypeScriptTeam.native-preview`). `pnpm install` runs `effect-tsgo patch --typescript`, which
-patches the TypeScript 7 binary in `node_modules` so the editor shows the Effect diagnostics
-and quick fixes too. This is safe here because the pnpm store is on its own volume, so packages
-are copied into `node_modules` and never hard-linked to the store. If the editor shows no
-Effect diagnostics, run `pnpm run prepare` and restart the TS server.
+The recommended extensions are Oxc (lint + format on save), Vitest and **Vue** (`Vue.volar`).
+The editor runs **TypeScript 6.0.3** (`apps/ui/node_modules/typescript`, set as the workspace
+TypeScript in `devcontainer.json`) with the `@effect/language-service` plugin, so Effect
+diagnostics and quick fixes work in `.ts` files, and the Vue plugin gives full TypeScript
+support in `.vue` files. Builds, `pnpm typecheck` and the tests use **TypeScript 7** through
+`effect-tsgo tsc`, which runs the Effect-patched compiler without touching `node_modules`.
+
+Why two versions: `vue-tsc` and the Vue extension need TypeScript's classic JS API, which
+TypeScript 7 (native) does not ship. TypeScript 7 is a port of 6.0 with the same type
+system, so the editor and the build agree. Both read the same `@effect/language-service`
+entry (with the same severities) from `tsconfig.base.json`, and from `nuxt.config.ts` for the
+UI's server code. If the editor shows no Effect diagnostics, run **TypeScript: Select
+TypeScript Version → Use Workspace Version** and restart the TS server.
 
 ### Dependencies and versions
 
@@ -243,10 +298,19 @@ Runtime dependencies and why:
 - `undici`: HTTP/2, wire bytes, ALPN and timings that `fetch` does not expose
 - `node-html-parser`: fast HTML parsing for counting and extracting (no jsdom/cheerio)
 
+- `nuxt`, `vue`, `vue-router` (UI only): SSR, routing, typed `useFetch`. No UI framework,
+  CSS library or chart library: plain CSS tokens and a small hand-written SVG chart.
+
 Dev-only tools besides the TypeScript/lint/test toolchain:
 
 - `portless`: named `.localhost` URLs for dev servers instead of fixed ports (pre-1.0, pinned
   per project as its docs recommend; no dependencies)
+- `typescript@6.0.3` + `vue-tsc` (UI only) for `.vue` type checking and the editor, see
+  [Editor](#editor); `@effect/language-service` for Effect diagnostics in that editor
+
+pnpm runs no dependency install scripts unless `pnpm-workspace.yaml` allows them under
+`allowBuilds`. The only one Nuxt brings is esbuild's, which just re-checks the platform
+binary that its `@esbuild/<platform>` package already provides, so it is denied.
 
 ## Network and secrets
 
@@ -265,6 +329,5 @@ Dev-only tools besides the TypeScript/lint/test toolchain:
 
 ## Roadmap
 
-- **Phase 3, Nuxt UI** (served through portless as `http://ui.perf-lab.localhost:1355`): run list, run detail, compare view and
-  trends per URL and label, reading through the `Store` service.
+- **Phase 3, Nuxt UI**: done (see [UI](#ui)).
 - **Phase 4, Lighthouse/Playwright collector**: see the notes in `.devcontainer/Dockerfile`.

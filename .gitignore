@@ -2,3 +2,8 @@ node_modules
 dist
 *.tsbuildinfo
 .env.local
+.nuxt*
+.output*
+.data
+.nitro
+.cache

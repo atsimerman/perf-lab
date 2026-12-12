@@ -11,7 +11,8 @@
     { "path": "packages/core" },
     { "path": "packages/collectors" },
     { "path": "packages/store" },
+    { "path": "packages/reports" },
     { "path": "packages/cli" }
   ],
-  "include": ["packages/*/test", "test", "vitest.config.ts"]
+  "include": ["packages/*/test", "apps/ui/test", "test", "vitest.config.ts"]
 }

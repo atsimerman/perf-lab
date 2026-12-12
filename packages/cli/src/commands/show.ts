@@ -1,6 +1,5 @@
-import { InputError } from "@perf-lab/core"
-import { Store } from "@perf-lab/store"
-import { Console, Effect, Option } from "effect"
+import { runDetail } from "@perf-lab/reports"
+import { Console, Effect } from "effect"
 import { Argument, Command } from "effect/cli"
 import { color, formatAggregate, formatDate, table } from "../format.ts"
 import { type PgLayer, jsonFlag, printJson, reportErrors, storeLayer } from "../output.ts"
@@ -13,16 +12,7 @@ const config = {
 const handler = (pg: PgLayer) =>
   Effect.fn("command.show")(
     function* (input: Command.Command.Config.Infer<typeof config>) {
-      const store = yield* Store
-      const run = yield* store.getRun(input.runId).pipe(
-        Effect.flatMap(
-          Option.match({
-            onNone: () => Effect.fail(new InputError({ message: `run #${input.runId} not found` })),
-            onSome: Effect.succeed,
-          }),
-        ),
-      )
-      const results = yield* store.getResults(run.id)
+      const { run, results } = yield* runDetail(input.runId)
       if (input.json) return yield* printJson({ run, results })
 
       yield* Console.log(

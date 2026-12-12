@@ -1,18 +1,8 @@
-import { neutralMetrics, builtinCollectors } from "@perf-lab/collectors"
-import {
-  type BudgetViolation,
-  ChecksFailed,
-  type Comparison,
-  InputError,
-  type MetricDiff,
-  checkBudgets,
-  compareRuns,
-} from "@perf-lab/core"
-import { Store } from "@perf-lab/store"
-import { Console, Effect, Option, Schema } from "effect"
+import { type BudgetViolation, ChecksFailed, type Comparison, type MetricDiff } from "@perf-lab/core"
+import { compareReport, loadBudgets } from "@perf-lab/reports"
+import { Console, Effect, Schema } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { color, formatDate, formatDelta, formatPct, formatValue, table } from "../format.ts"
-import { loadBudgets } from "../inputs.ts"
 import { type PgLayer, jsonFlag, printJson, reportErrors, storeLayer } from "../output.ts"
 
 export const printViolations = (violations: ReadonlyArray<BudgetViolation>) =>
@@ -111,31 +101,12 @@ type Input = Command.Command.Config.Infer<typeof config>
 const handler = (pg: PgLayer) =>
   Effect.fn("command.compare")(
     function* (input: Input) {
-      const store = yield* Store
-      const loadRun = (id: number) =>
-        store.getRun(id).pipe(
-          Effect.flatMap(
-            Option.match({
-              onNone: () => Effect.fail(new InputError({ message: `run #${id} not found` })),
-              onSome: Effect.succeed,
-            }),
-          ),
-        )
-      const [runA, runB] = yield* Effect.all([loadRun(input.runA), loadRun(input.runB)])
-      const [resultsA, resultsB] = yield* Effect.all([store.getResults(runA.id), store.getResults(runB.id)])
       const budgets = yield* loadBudgets(input.budgets)
-      const regression = Option.match(input.threshold, {
-        onNone: () => budgets.regression,
-        onSome: (pct) => ({ ...budgets.regression, default: { ...budgets.regression.default, pct } }),
-      })
-      const comparison = compareRuns(resultsA, resultsB, {
-        regression,
-        neutralMetrics: neutralMetrics(builtinCollectors),
-      })
-      const violations = checkBudgets(resultsB, budgets.budgets)
+      const report = yield* compareReport(input.runA, input.runB, { budgets, threshold: input.threshold })
+      const { runA, runB, comparison, budgetViolations: violations } = report
 
       if (input.json) {
-        yield* printJson({ runA, runB, comparison, budgetViolations: violations })
+        yield* printJson(report)
       } else {
         const describe = (r: typeof runA) =>
           `#${r.id} ${r.label}${r.commitSha ? `@${r.commitSha.slice(0, 8)}` : ""} (${formatDate(r.createdAt)})`

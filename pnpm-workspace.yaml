@@ -1,4 +1,5 @@
 packages:
+  - apps/*
   - packages/*
 
 # Store on its own named volume (see .devcontainer/docker-compose.yml).
@@ -6,3 +7,8 @@ storeDir: /home/node/.pnpm-store
 
 # Supply-chain guard: only resolve versions published at least 7 days ago.
 minimumReleaseAge: 10080
+
+# Dependency install scripts are off unless listed. esbuild's only re-checks its platform
+# binary, which comes from the @esbuild/<platform> optional package anyway.
+allowBuilds:
+  esbuild: false

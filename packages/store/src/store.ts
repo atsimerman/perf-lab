@@ -1,8 +1,9 @@
 import { PgClient, PgMigrator } from "@effect/sql-pg"
-import { type CollectorResult, StoreError } from "@perf-lab/core"
+import { type CollectorResult, type NumericAggregate, StoreError, isNumericAggregate } from "@perf-lab/core"
 import { Config, Context, Effect, Layer, Option, Schema } from "effect"
+import type { SqlError } from "effect/sql"
 import { loader } from "./migrations/index.ts"
-import { ResultRow, RunRow, RunSummaryRow } from "./schema.ts"
+import { HistoryRow, ResultRow, RunRow, RunSummaryRow } from "./schema.ts"
 
 export interface NewRun {
   readonly label: string
@@ -29,6 +30,23 @@ export interface RunSummary extends RunInfo {
   readonly failures: number
 }
 
+/** One run's aggregate of one numeric metric for one URL (see `metricHistory`). */
+export interface HistoryPoint {
+  readonly runId: number
+  readonly label: string
+  readonly commitSha: string | null
+  readonly createdAt: Date
+  readonly value: NumericAggregate
+}
+
+export interface HistoryQuery {
+  readonly url: string
+  readonly collector: string
+  readonly metric: string
+  /** Most recent runs to include. */
+  readonly limit: number
+}
+
 export interface StoreShape {
   readonly createRun: (run: NewRun) => Effect.Effect<number, StoreError>
   readonly finishRun: (runId: number) => Effect.Effect<void, StoreError>
@@ -36,6 +54,14 @@ export interface StoreShape {
   readonly listRuns: (limit: number) => Effect.Effect<ReadonlyArray<RunSummary>, StoreError>
   readonly getRun: (runId: number) => Effect.Effect<Option.Option<RunInfo>, StoreError>
   readonly getResults: (runId: number) => Effect.Effect<ReadonlyArray<CollectorResult>, StoreError>
+  /** Distinct measured URLs, sorted. */
+  readonly listUrls: Effect.Effect<ReadonlyArray<string>, StoreError>
+  /** Distinct run labels, sorted. */
+  readonly listLabels: Effect.Effect<ReadonlyArray<string>, StoreError>
+  /** Distinct `collector.metric` names with numeric aggregates, sorted. */
+  readonly listNumericMetrics: Effect.Effect<ReadonlyArray<string>, StoreError>
+  /** A numeric metric of one URL across runs, oldest first; runs without it are skipped. */
+  readonly metricHistory: (query: HistoryQuery) => Effect.Effect<ReadonlyArray<HistoryPoint>, StoreError>
 }
 
 const storeError = (operation: string) => (cause: { readonly message: string }) =>
@@ -123,7 +149,68 @@ const make = Effect.gen(function* () {
     Effect.mapError(storeError("getResults")),
   )
 
-  return { createRun, finishRun, saveResults, listRuns, getRun, getResults } satisfies StoreShape
+  const strings = (operation: string, query: Effect.Effect<ReadonlyArray<unknown>, SqlError.SqlError>) =>
+    query.pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ value: Schema.String })))),
+      Effect.map((rows) => rows.map((row) => row.value)),
+      Effect.mapError(storeError(operation)),
+    )
+
+  const listUrls = strings("listUrls", sql`SELECT DISTINCT url AS value FROM results ORDER BY 1`)
+
+  const listLabels = strings("listLabels", sql`SELECT DISTINCT label AS value FROM runs ORDER BY 1`)
+
+  const listNumericMetrics = strings(
+    "listNumericMetrics",
+    sql`
+      SELECT DISTINCT res.collector || '.' || m.key AS value
+      FROM results res, jsonb_each(res.metrics) AS m
+      WHERE jsonb_typeof(m.value) = 'object'
+      ORDER BY 1`,
+  )
+
+  const metricHistory = Effect.fn("Store.metricHistory")(
+    function* (query: HistoryQuery) {
+      const rows = yield* sql`
+      SELECT * FROM (
+        SELECT r.id AS run_id, r.label, r.commit_sha, r.created_at, res.metrics -> ${query.metric} AS value
+        FROM results res JOIN runs r ON r.id = res.run_id
+        WHERE res.url = ${query.url} AND res.collector = ${query.collector}
+          AND jsonb_typeof(res.metrics -> ${query.metric}) = 'object'
+        ORDER BY r.id DESC
+        LIMIT ${query.limit}
+      ) recent ORDER BY run_id`
+      const decoded = yield* Schema.decodeUnknownEffect(Schema.Array(HistoryRow))(rows)
+      return decoded.flatMap((row): ReadonlyArray<HistoryPoint> => {
+        const value = row.value ?? undefined
+        return isNumericAggregate(value)
+          ? [
+              {
+                runId: Number(row.run_id),
+                label: row.label,
+                commitSha: row.commit_sha,
+                createdAt: row.created_at,
+                value,
+              },
+            ]
+          : []
+      })
+    },
+    Effect.mapError(storeError("metricHistory")),
+  )
+
+  return {
+    createRun,
+    finishRun,
+    saveResults,
+    listRuns,
+    getRun,
+    getResults,
+    listUrls,
+    listLabels,
+    listNumericMetrics,
+    metricHistory,
+  } satisfies StoreShape
 })
 
 /** Run history in Postgres. Building the layer applies pending migrations first. */
@@ -133,6 +220,16 @@ export class Store extends Context.Service<Store, StoreShape>()("perf-lab/Store"
 
 /**
  * Postgres connection from `DATABASE_URL` (read as a redacted secret, never logged).
+ * `PERF_LAB_SCHEMA` optionally sets the `search_path`, e.g. a throwaway schema in tests.
  * Fails with ConfigError (variable missing) or SqlError (cannot connect).
  */
-export const PgLive = PgClient.layerConfig({ url: Config.Redacted("DATABASE_URL") })
+export const PgLive = Layer.unwrap(
+  Effect.gen(function* () {
+    const url = yield* Config.Redacted("DATABASE_URL")
+    const schema = yield* Config.option(Config.String("PERF_LAB_SCHEMA"))
+    return PgClient.layer({
+      url,
+      ...(Option.isSome(schema) ? { startupParameters: { search_path: schema.value } } : {}),
+    })
+  }),
+)

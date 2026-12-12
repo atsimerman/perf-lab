@@ -48,3 +48,11 @@ export const ResultRow = Schema.Struct({
   samples: Schema.Array(Sample),
   error: Schema.NullOr(Schema.String),
 })
+
+export const HistoryRow = Schema.Struct({
+  run_id: Schema.BigInt,
+  label: Schema.String,
+  commit_sha: Schema.NullOr(Schema.String),
+  created_at: Schema.Date,
+  value: Schema.NullOr(AggregatedMetric),
+})

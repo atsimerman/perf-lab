@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "unicorn", "oxc", "import", "vitest"],
+  "plugins": ["typescript", "unicorn", "oxc", "import", "vitest", "vue"],
   "categories": {
     "correctness": "error",
     "suspicious": "warn"
@@ -21,5 +21,5 @@
       }
     ]
   },
-  "ignorePatterns": ["**/dist/**"]
+  "ignorePatterns": ["**/dist/**", "**/.nuxt*/**", "**/.output*/**"]
 }

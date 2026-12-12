@@ -1,0 +1,19 @@
+{
+  "name": "@perf-lab/reports",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@perf-lab/collectors": "workspace:*",
+    "@perf-lab/core": "workspace:*",
+    "@perf-lab/store": "workspace:*",
+    "effect": "4.2.0"
+  }
+}
