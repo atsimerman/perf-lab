@@ -1,0 +1,17 @@
+{
+  "files": [],
+  "references": [
+    {
+      "path": "packages/core"
+    },
+    {
+      "path": "packages/collectors"
+    },
+    {
+      "path": "packages/store"
+    },
+    {
+      "path": "packages/cli"
+    }
+  ]
+}

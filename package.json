@@ -1,0 +1,36 @@
+{
+  "name": "perf-lab",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "effect-tsgo tsc -b",
+    "typecheck": "effect-tsgo tsc -b && effect-tsgo tsc -p tsconfig.test.json",
+    "perf-lab": "effect-tsgo tsc -b && node packages/cli/dist/bin.js",
+    "test": "vitest run",
+    "lint": "oxlint",
+    "fmt": "oxfmt",
+    "fmt:check": "oxfmt --check",
+    "prepare": "effect-tsgo patch --typescript"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "4.2.0",
+    "@effect/sql-pg": "4.2.0",
+    "@effect/tsgo": "0.76.0",
+    "@effect/vitest": "4.2.0",
+    "@perf-lab/cli": "workspace:*",
+    "@perf-lab/collectors": "workspace:*",
+    "@perf-lab/core": "workspace:*",
+    "@perf-lab/store": "workspace:*",
+    "@types/node": "26.6.11",
+    "effect": "4.2.0",
+    "oxfmt": "0.81.0",
+    "oxlint": "1.96.0",
+    "typescript": "7.0.2",
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
+  },
+  "engines": {
+    "node": ">=26"
+  },
+  "packageManager": "pnpm@12.27.0"
+}

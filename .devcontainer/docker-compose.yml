@@ -1,0 +1,45 @@
+name: perf-lab
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: sleep infinity
+    user: node
+    env_file:
+      - ../.env.local
+    volumes:
+      - ..:/workspaces/perf-lab:cached
+      # node_modules live on named volumes: fast, and no host/container binary mismatch.
+      - node_modules:/workspaces/perf-lab/node_modules
+      - node_modules_core:/workspaces/perf-lab/packages/core/node_modules
+      - node_modules_collectors:/workspaces/perf-lab/packages/collectors/node_modules
+      - node_modules_store:/workspaces/perf-lab/packages/store/node_modules
+      - node_modules_cli:/workspaces/perf-lab/packages/cli/node_modules
+      - pnpm_store:/home/node/.pnpm-store
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:19.0-bookworm
+    env_file:
+      - ../.env.local
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    # No `ports:` on purpose: the DB is reachable only as db:5432 on the compose network.
+
+volumes:
+  node_modules:
+  node_modules_core:
+  node_modules_collectors:
+  node_modules_store:
+  node_modules_cli:
+  pnpm_store:
+  pgdata:

@@ -1,0 +1,17 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false,
+    "noEmit": true
+  },
+  "references": [
+    { "path": "packages/core" },
+    { "path": "packages/collectors" },
+    { "path": "packages/store" },
+    { "path": "packages/cli" }
+  ],
+  "include": ["packages/*/test", "test", "vitest.config.ts"]
+}

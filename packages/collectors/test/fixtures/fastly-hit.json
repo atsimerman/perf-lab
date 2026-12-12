@@ -1,0 +1,9 @@
+{
+  "content-type": "text/html; charset=utf-8",
+  "content-encoding": "gzip",
+  "cache-control": "public, max-age=0, s-maxage=3600",
+  "age": "1234",
+  "x-cache": "HIT, HIT",
+  "x-served-by": "cache-fra-etou8220077-FRA, cache-fra-etou8220123-FRA",
+  "vary": "Accept-Encoding"
+}

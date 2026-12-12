@@ -1,0 +1,241 @@
+# perf-lab
+
+Small, extensible tool for comparing page metrics of Nuxt 3 / Vue 3 SSR pages between
+environments (prod vs staging) and branches/commits: HTML size (raw, gzip, brotli), TTFB,
+DOM size, inline scripts, Fastly cache headers, Nuxt payload size and more.
+
+Collectors measure a page, a runner repeats and aggregates the measurements (median, min,
+max, p95), Postgres stores every run, and the CLI lists, shows and compares runs and checks
+budgets. Built with [Effect](https://effect.website) 4.
+
+## Getting started
+
+The devcontainer is the only supported environment. The host needs Docker and an editor
+with devcontainer support, nothing else.
+
+1. Open the folder in VS Code and choose **Reopen in Container**. On the first start:
+   - `.env.local` is created from `.env.example` (on the host, by `initializeCommand`)
+   - the `app` (Node 26) and `db` (Postgres 19) containers start; `app` waits for a healthy `db`
+   - `pnpm install`, `pnpm build` and `pnpm perf-lab migrate` run automatically
+2. In the container terminal:
+
+```sh
+pnpm perf-lab run https://example.com/ --runs 3 --label test
+pnpm perf-lab list
+```
+
+Without VS Code, the devcontainer CLI does the same (`devcontainer up --workspace-folder .`,
+then `devcontainer exec --workspace-folder . pnpm perf-lab list`).
+
+## Usage
+
+```sh
+# Measure, store and print a summary table (medians). Exit 1 if a budget is broken.
+pnpm perf-lab run https://www.example.com/ https://www.example.com/de/damen \
+  --runs 5 --label prod --commit "$(git rev-parse HEAD)" --warmup
+
+# URLs from a file (one per line, # comments allowed), auth and cache bypass from .env.local
+pnpm perf-lab run --file urls.txt --label staging \
+  --header "Authorization: $STAGING_AUTH" --header "Fastly-Debug: 1"
+
+pnpm perf-lab list                    # recent runs
+pnpm perf-lab show 12                 # all metrics of run 12 (median, min–max, cache per run)
+pnpm perf-lab compare 12 13           # B (13) against A (12), only metrics that moved
+pnpm perf-lab compare 12 13 --all     # include identical metrics
+pnpm perf-lab compare 12 13 --fail-on-regression --threshold 3   # CI gate: exit 1 on regression
+pnpm perf-lab migrate                 # apply DB migrations (run/list/show/compare do this too)
+```
+
+Every command accepts `--json` and then prints machine-readable JSON only, errors included
+(`{"error":{"_tag":"InputError","message":"run #99 not found"}}`).
+
+`run` options: `--runs 3`, `--concurrency 2` (URLs in parallel; the runs of one URL are always
+sequential so the cache state stays meaningful), `--label`, `--commit`, `--header "k: v"`
+(repeatable), `--user-agent`, `--warmup` (one unrecorded request per URL first, so HIT/MISS
+is comparable between runs), `--timeout "15 seconds"`, `--retries 2`, `--collectors html,nuxt`,
+`--budgets file.json`.
+
+Exit codes: **0** ok, **1** budget violated or regression found (with `--fail-on-regression`),
+**2** bad input, config or database error, **130** interrupted.
+
+### Comparing environments
+
+`compare` matches URLs by **path + query**, not by host, so a staging run lines up with a prod
+run. When one run measured the same path on two hosts, those URLs are matched by full URL.
+
+A metric counts as a **regression** when B is worse by more than `pct` percent **and** more
+than `abs` in absolute terms (lower is better for all numeric metrics). Status codes and cache
+`age` are reported as `changed`, never as a regression. Defaults: 5% for sizes and counts;
+`html.ttfbMs` and `html.totalMs` need +25% **and** +50 ms, because timings over the network
+are noisy.
+
+### Budgets (`perf-budgets.json`)
+
+`run` and `compare` read `./perf-budgets.json` when it exists (or the file passed with
+`--budgets`). See [`perf-budgets.example.json`](perf-budgets.example.json):
+
+```json
+{
+  "regression": { "default": { "pct": 5, "abs": 0 }, "metrics": { "html.ttfbMs": { "pct": 25, "abs": 50 } } },
+  "budgets": [
+    { "url": "/", "html.brotliBytes": { "max": 40000 } },
+    { "url": "/p/**", "nuxt.nuxtDataBytes": { "max": 150000 }, "headers.status": { "eq": 200 } }
+  ]
+}
+```
+
+`url` is a glob (`*` = one path segment, `**` = anything) matched against the pathname, or
+against the full URL when it contains `://`. Limits are `max`, `min` and `eq`, checked against
+the median (or the most frequent value for strings and booleans).
+
+## Metrics
+
+Metric keys are namespaced `<collector>.<metric>` in budgets, `compare` and JSON output.
+
+| collector | metrics                                                                                                                                                                                                                                                                                                                                                       |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `html`    | `rawBytes` (decompressed), `transferBytes` (on the wire, as served), `gzipBytes` (level 9), `brotliBytes` (quality 11), `ttfbMs`, `totalMs`, `domNodes` (elements), `inlineScriptBytes`, `inlineScriptCount`, `inlineStyleBytes`, `linkTags`, `scriptTags`                                                                                                    |
+| `headers` | `status`, `contentType`, `contentEncoding`, `cacheControl`, `age`, `xCache`, `xServedBy`, `vary`, `surrogateKeyPresent`, `surrogateKeyBytes`, `surrogateKeyCount`, `httpVersion` (`2` or `1.1`, from TLS ALPN)                                                                                                                                                |
+| `nuxt`    | `nuxtDataBytes`, `nuxtDataBrotliBytes` (`#__NUXT_DATA__`), `payloadEntries` (devalue entries), `payloadDataKeys` (keys under `data` = `useAsyncData`/`useFetch` entries), `payloadJsonExists`, `payloadJsonBytes` (`_payload.json` as referenced by the page, else `<path>/_payload.json`), `nuxtConfigPresent`, `nuxtConfigBytes` (`window.__NUXT__` script) |
+
+Every sample also stores the cache status of its run (`x-cache`, falling back to
+`cf-cache-status` / `x-cache-status`), the number of attempts, and the error if it failed.
+
+Measurement notes:
+
+- The page is fetched **once per run** and shared by all collectors, so a run is one request
+  (plus the `_payload.json` request of the nuxt collector).
+- Requests send `accept-encoding: br, gzip` like a browser. HTTP/2 is used when the server
+  offers it. One connection pool per `run` command, so only the first request to an origin
+  pays for DNS/TCP/TLS: use `--warmup` when comparing TTFB.
+- Redirects are **not** followed: a 301 is measured as a 301 (pass the final URL).
+- Retries: network errors, timeouts and 502/503/504, with exponential backoff and jitter. A
+  404 or 500 is a valid measurement. A URL that keeps failing is recorded with its error and
+  never aborts the run.
+- Fastly usually strips `Surrogate-Key` from client responses; `surrogateKeyPresent` is only
+  true when your VCL keeps it (e.g. on `Fastly-Debug`).
+
+## How to add a collector
+
+1. Create `packages/collectors/src/<name>.ts`:
+
+```ts
+import { CollectorError, type Collector, messageOf } from "@perf-lab/core"
+import { Effect } from "effect"
+
+export const security: Collector = {
+  name: "security",
+  // Numeric metrics without a better/worse direction (reported as "changed" by compare).
+  neutralMetrics: [],
+  collect: (url, ctx) =>
+    Effect.try({
+      try: () => ({
+        hsts: ctx.page.headers["strict-transport-security"] !== undefined,
+        cspBytes: Buffer.byteLength(ctx.page.headers["content-security-policy"] ?? ""),
+      }),
+      catch: (cause) => new CollectorError({ collector: "security", url, message: messageOf(cause), cause }),
+    }),
+}
+```
+
+2. Add it to `builtinCollectors` in `packages/collectors/src/index.ts`.
+3. Add a fixture test in `packages/collectors/test/` (see `headers.test.ts`, or `nuxt.test.ts`
+   for a collector that makes extra requests through `ctx.fetch` with a stub `PageFetcher`).
+
+A collector returns flat `number | string | boolean` metrics. Numbers are aggregated across
+runs (median/min/max/p95), strings and booleans keep their most frequent value. Use
+`ctx.page` (status, headers, decompressed body, timings) instead of fetching the page again.
+For extra requests use `ctx.fetch`, which shares the headers, timeouts and retries of the run.
+Failures must be a `CollectorError`. They are recorded for that collector only.
+
+## Architecture
+
+```
+packages/
+  core/        types, tagged errors, PageFetcher service (undici), runner, stats, compare, budgets
+  collectors/  html, headers, nuxt + the builtinCollectors registry
+  store/       Store service on Postgres (@effect/sql-pg), SQL migrations
+  cli/         effect/cli commands, formatting, entry point (NodeRuntime.runMain)
+test/          integration test (local HTTP fixture server + temp Postgres schema)
+```
+
+Effect design:
+
+- **Services**: `PageFetcher` (scoped undici `Agent`, closed when the run ends) and `Store`
+  (Postgres, migrations applied when the layer is built). Both are `Context.Service` classes
+  with static layers. Tests use `PageFetcher.stub` and a temp-schema `PgClient`.
+- **Errors**: `Data.TaggedError`s (`FetchError`, `TimeoutError`, `CollectorError`,
+  `StoreError`, `BudgetConfigError`, `InputError`, `ChecksFailed`). A failing URL or collector
+  is captured with `Effect.result` and stored, never propagated. The teardown of
+  `NodeRuntime.runMain` maps the final `Exit` to the exit code.
+- **Schema** decodes the budgets file, CLI inputs (`Flag.withSchema`) and DB rows (jsonb).
+- **No exceptions, no `any`**: foreign code is wrapped in `Effect.try`/`tryPromise`;
+  `typescript/no-explicit-any` (oxlint) and the Effect diagnostic `anyUnknownInErrorContext`
+  are errors.
+
+Database: tables `runs` (label, commit, timestamps, tool version, user agent, redacted config as
+`jsonb`) and `results` (one row per run × URL × collector: aggregated `metrics` and raw
+`samples` as `jsonb`, `error`). Migrations are plain SQL in
+`packages/store/src/migrations/`, applied by the Effect SQL `Migrator`
+(table `effect_sql_migrations`). To add one, create `0002_<name>.ts` and register it in
+`migrations/index.ts`.
+
+## Development
+
+```sh
+pnpm build        # effect-tsgo tsc -b (TypeScript 7 + Effect diagnostics)
+pnpm typecheck    # build + type-check the tests
+pnpm test         # Vitest (+ @effect/vitest); store and integration tests use the compose db
+pnpm lint         # oxlint
+pnpm fmt          # oxfmt (fmt:check in CI)
+```
+
+`pnpm perf-lab …` rebuilds incrementally before running, so it always runs current code.
+Vitest resolves workspace packages to their sources (`source` export condition) and needs no
+build. Store and integration tests create a throwaway schema (`perf_lab_test_*`, via
+`search_path`) and drop it afterwards.
+
+### Editor
+
+The recommended extensions are Oxc (lint + format on save), Vitest and **TypeScript 7**
+(`TypeScriptTeam.native-preview`). `pnpm install` runs `effect-tsgo patch --typescript`, which
+patches the TypeScript 7 binary in `node_modules` so the editor shows the Effect diagnostics
+and quick fixes too. This is safe here because the pnpm store is on its own volume, so packages
+are copied into `node_modules` and never hard-linked to the store. If the editor shows no
+Effect diagnostics, run `pnpm run prepare` and restart the TS server.
+
+### Dependencies and versions
+
+All versions are pinned exactly. `pnpm-workspace.yaml` sets `minimumReleaseAge: 10080`, so pnpm
+only installs versions that have been published for at least 7 days. `effect/cli`,
+`effect/sql` and `@effect/sql-pg` are tagged _unstable_ in Effect 4.2: they may change in
+minor releases, so upgrade Effect deliberately (all `effect`/`@effect/*` packages together)
+and run the tests. The `unstableApiUsage` diagnostic is switched off in `tsconfig.base.json`
+for this reason.
+
+Runtime dependencies and why:
+
+- `effect`, `@effect/platform-node`, `@effect/sql-pg`: runtime, Node integration, Postgres
+- `undici`: HTTP/2, wire bytes, ALPN and timings that `fetch` does not expose
+- `node-html-parser`: fast HTML parsing for counting and extracting (no jsdom/cheerio)
+
+## Network and secrets
+
+- The `app` container needs **outbound** network access to reach the target sites. No
+  firewall is configured in this iteration.
+- Targets behind a **VPN or an IP allowlist** are only reachable when the host's network
+  passes through to Docker (VPN route on the host, allowlisted egress IP). Upsun and Fastly
+  allowlists see the host's public IP.
+- Secrets (basic auth, cache-bypass tokens) go in `.env.local` (gitignored, loaded into `app`
+  via compose `env_file`) and are referenced as `--header "Authorization: $STAGING_AUTH"`.
+  They are never baked into the image. Header values are redacted (`***`) before the run
+  config is stored. Only `accept*`, `cache-control`, `pragma` and `user-agent` are kept.
+- Postgres has no published port. It is reachable only as `db:5432` on the compose network,
+  and its data lives on the `pgdata` volume (survives container rebuilds).
+- No SSH keys, cloud credentials or home directories are mounted.
+
+## Roadmap
+
+- **Phase 3, Nuxt UI** (port 3000 is already forwarded): run list, run detail, compare view and
+  trends per URL and label, reading through the `Store` service.
+- **Phase 4, Lighthouse/Playwright collector**: see the notes in `.devcontainer/Dockerfile`.

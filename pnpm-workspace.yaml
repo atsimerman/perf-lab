@@ -1,0 +1,8 @@
+packages:
+  - packages/*
+
+# Store on its own named volume (see .devcontainer/docker-compose.yml).
+storeDir: /home/node/.pnpm-store
+
+# Supply-chain guard: only resolve versions published at least 7 days ago.
+minimumReleaseAge: 10080

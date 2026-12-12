@@ -1,0 +1,3 @@
+{
+  "budgets": [{ "url": "/", "html.rawBytes": { "max": 10000 } }]
+}

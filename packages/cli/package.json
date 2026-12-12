@@ -1,0 +1,24 @@
+{
+  "name": "@perf-lab/cli",
+  "version": "0.1.0",
+  "private": true,
+  "bin": {
+    "perf-lab": "./dist/bin.js"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@effect/platform-node": "4.2.0",
+    "@effect/sql-pg": "4.2.0",
+    "@perf-lab/collectors": "workspace:*",
+    "@perf-lab/core": "workspace:*",
+    "@perf-lab/store": "workspace:*",
+    "effect": "4.2.0"
+  }
+}

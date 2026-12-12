@@ -1,0 +1,18 @@
+{
+  "name": "@perf-lab/store",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@effect/sql-pg": "4.2.0",
+    "@perf-lab/core": "workspace:*",
+    "effect": "4.2.0"
+  }
+}
