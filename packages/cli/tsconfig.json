@@ -1,6 +1,12 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": { "rootDir": "src", "outDir": "dist" },
-  "references": [{ "path": "../core" }, { "path": "../collectors" }, { "path": "../store" }, { "path": "../reports" }],
+  "references": [
+    { "path": "../core" },
+    { "path": "../collectors" },
+    { "path": "../browser" },
+    { "path": "../store" },
+    { "path": "../reports" }
+  ],
   "include": ["src"]
 }

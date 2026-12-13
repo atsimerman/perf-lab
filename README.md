@@ -2,7 +2,8 @@
 
 Small, extensible tool for comparing page metrics of Nuxt 3 / Vue 3 SSR pages between
 environments (prod vs staging) and branches/commits: HTML size (raw, gzip, brotli), TTFB,
-DOM size, inline scripts, Fastly cache headers, Nuxt payload size and more.
+DOM size, inline scripts, Fastly cache headers, Nuxt payload size, and in a real browser Web
+Vitals, network totals, hydration mismatches and Lighthouse scores.
 
 Collectors measure a page, a runner repeats and aggregates the measurements (median, min,
 max, p95), Postgres stores every run, and the CLI lists, shows and compares runs and checks
@@ -17,7 +18,8 @@ with devcontainer support, nothing else.
 1. Open the folder in VS Code and choose **Reopen in Container**. On the first start:
    - `.env.local` is created from `.env.example` (on the host, by `initializeCommand`)
    - the `app` (Node 26) and `db` (Postgres 19) containers start; `app` waits for a healthy `db`
-   - `pnpm install`, `pnpm build` and `pnpm perf-lab migrate` run automatically
+   - `pnpm install`, `pnpm browser:install` (Chromium for the browser collectors, ~420 MB,
+     kept on a volume), `pnpm build` and `pnpm perf-lab migrate` run automatically
    - the [portless](https://portless.sh) proxy starts on port 1355 (see [Local URLs](#local-urls-portless))
 2. In the container terminal:
 
@@ -41,6 +43,10 @@ pnpm perf-lab run https://www.example.com/ https://www.example.com/de/damen \
 pnpm perf-lab run --file urls.txt --label staging \
   --header "Authorization: $STAGING_AUTH" --header "Fastly-Debug: 1"
 
+# Also load the page in headless Chromium and run Lighthouse (opt-in, a few seconds per run)
+pnpm perf-lab run https://www.example.com/ --runs 3 --label prod \
+  --collectors html,headers,nuxt,browser,lighthouse --lighthouse-preset mobile
+
 pnpm perf-lab list                    # recent runs
 pnpm perf-lab show 12                 # all metrics of run 12 (median, min–max, cache per run)
 pnpm perf-lab compare 12 13           # B (13) against A (12), only metrics that moved
@@ -56,7 +62,12 @@ Every command accepts `--json` and then prints machine-readable JSON only, error
 sequential so the cache state stays meaningful), `--label`, `--commit`, `--header "k: v"`
 (repeatable), `--user-agent`, `--warmup` (one unrecorded request per URL first, so HIT/MISS
 is comparable between runs), `--timeout "15 seconds"`, `--retries 2`, `--collectors html,nuxt`,
-`--budgets file.json`.
+`--lighthouse-preset mobile|desktop`, `--budgets file.json`.
+
+`--collectors` defaults to the HTTP collectors (`html,headers,nuxt`). `browser` and
+`lighthouse` are opt-in (see [Browser collectors](#browser-collectors)); selecting one sets
+`--concurrency` to 1. `--user-agent` applies to every collector; without it, HTTP requests send
+`perf-lab/<version>` and Chromium keeps its own user agent (Lighthouse: its emulated one).
 
 Exit codes: **0** ok, **1** budget violated or regression found (with `--fail-on-regression`),
 **2** bad input, config or database error (`RunNotFound` included), **130** interrupted.
@@ -89,10 +100,18 @@ Failures answer `{ statusCode, statusMessage: <_tag>, data: { _tag, message } }`
 run. When one run measured the same path on two hosts, those URLs are matched by full URL.
 
 A metric counts as a **regression** when B is worse by more than `pct` percent **and** more
-than `abs` in absolute terms (lower is better for all numeric metrics). Status codes and cache
-`age` are reported as `changed`, never as a regression. Defaults: 5% for sizes and counts;
-`html.ttfbMs` and `html.totalMs` need +25% **and** +50 ms, because timings over the network
-are noisy.
+than `abs` in absolute terms. Lower is better for every numeric metric except the Lighthouse
+scores (`lighthouse.*Score`, higher is better). Status codes and cache `age` are reported as
+`changed`, never as a regression. Defaults (`defaultRegression` in `packages/core/src/budgets.ts`):
+
+| metrics                                        | regression when worse by |
+| ---------------------------------------------- | ------------------------ |
+| sizes and counts (everything not listed below) | > 5%                     |
+| `html.ttfbMs`, `html.totalMs`, `browser.*Ms`   | > 25% and > 50 ms        |
+| `browser.cls`                                  | > 25% and > 0.02         |
+| Lighthouse timings (`lighthouse.*Ms`)          | > 10% and > 100 ms       |
+| `lighthouse.cls`                               | > 10% and > 0.01         |
+| Lighthouse scores                              | > 2 points               |
 
 ### Budgets (`perf-budgets.json`)
 
@@ -104,7 +123,8 @@ are noisy.
   "regression": { "default": { "pct": 5, "abs": 0 }, "metrics": { "html.ttfbMs": { "pct": 25, "abs": 50 } } },
   "budgets": [
     { "url": "/", "html.brotliBytes": { "max": 40000 } },
-    { "url": "/p/**", "nuxt.nuxtDataBytes": { "max": 150000 }, "headers.status": { "eq": 200 } }
+    { "url": "/p/**", "nuxt.nuxtDataBytes": { "max": 150000 }, "headers.status": { "eq": 200 } },
+    { "url": "/**", "lighthouse.performanceScore": { "min": 70 }, "browser.hydrationMismatch": { "eq": false } }
   ]
 }
 ```
@@ -117,11 +137,13 @@ the median (or the most frequent value for strings and booleans).
 
 Metric keys are namespaced `<collector>.<metric>` in budgets, `compare` and JSON output.
 
-| collector | metrics                                                                                                                                                                                                                                                                                                                                                       |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `html`    | `rawBytes` (decompressed), `transferBytes` (on the wire, as served), `gzipBytes` (level 9), `brotliBytes` (quality 11), `ttfbMs`, `totalMs`, `domNodes` (elements), `inlineScriptBytes`, `inlineScriptCount`, `inlineStyleBytes`, `linkTags`, `scriptTags`                                                                                                    |
-| `headers` | `status`, `contentType`, `contentEncoding`, `cacheControl`, `age`, `xCache`, `xServedBy`, `vary`, `surrogateKeyPresent`, `surrogateKeyBytes`, `surrogateKeyCount`, `httpVersion` (`2` or `1.1`, from TLS ALPN)                                                                                                                                                |
-| `nuxt`    | `nuxtDataBytes`, `nuxtDataBrotliBytes` (`#__NUXT_DATA__`), `payloadEntries` (devalue entries), `payloadDataKeys` (keys under `data` = `useAsyncData`/`useFetch` entries), `payloadJsonExists`, `payloadJsonBytes` (`_payload.json` as referenced by the page, else `<path>/_payload.json`), `nuxtConfigPresent`, `nuxtConfigBytes` (`window.__NUXT__` script) |
+| collector    | metrics                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `html`       | `rawBytes` (decompressed), `transferBytes` (on the wire, as served), `gzipBytes` (level 9), `brotliBytes` (quality 11), `ttfbMs`, `totalMs`, `domNodes` (elements), `inlineScriptBytes`, `inlineScriptCount`, `inlineStyleBytes`, `linkTags`, `scriptTags`                                                                                                                                                                                                                                                                                                                |
+| `headers`    | `status`, `contentType`, `contentEncoding`, `cacheControl`, `age`, `xCache`, `xServedBy`, `vary`, `surrogateKeyPresent`, `surrogateKeyBytes`, `surrogateKeyCount`, `httpVersion` (`2` or `1.1`, from TLS ALPN)                                                                                                                                                                                                                                                                                                                                                            |
+| `browser`    | `status`, `ttfbMs`, `fcpMs`, `lcpMs`, `domContentLoadedMs`, `loadMs`, `cls` (largest session window), `totalBlockingMs` (long-task time over 50 ms after FCP), `longTasks`, `requests`, `crossOriginRequests`, `failedRequests` (network errors and HTTP ≥ 400), `transferBytes`, `jsTransferBytes`, `cssTransferBytes`, `imageTransferBytes`, `fontTransferBytes`, `fetchTransferBytes`, `domNodes` (after hydration), `jsHeapUsedBytes`, `consoleErrors`, `pageErrors` (uncaught exceptions), `hydrationMismatch` (Vue's mismatch warning was logged), `browserVersion` |
+| `lighthouse` | `performanceScore`, `accessibilityScore`, `bestPracticesScore`, `seoScore` (0–100), `fcpMs`, `lcpMs`, `tbtMs`, `cls`, `speedIndexMs`, `interactiveMs`, `ttfbMs` (server response time), `renderBlockingMs`, `mainThreadMs`, `jsBootupMs`, `totalBytes`, `unusedJsBytes`, `unusedCssBytes`, `requests`, `domNodes`, `preset`, `lighthouseVersion`                                                                                                                                                                                                                          |
+| `nuxt`       | `nuxtDataBytes`, `nuxtDataBrotliBytes` (`#__NUXT_DATA__`), `payloadEntries` (devalue entries), `payloadDataKeys` (keys under `data` = `useAsyncData`/`useFetch` entries), `payloadJsonExists`, `payloadJsonBytes` (`_payload.json` as referenced by the page, else `<path>/_payload.json`), `nuxtConfigPresent`, `nuxtConfigBytes` (`window.__NUXT__` script)                                                                                                                                                                                                             |
 
 Every sample also stores the cache status of its run (`x-cache`, falling back to
 `cf-cache-status` / `x-cache-status`), the number of attempts, and the error if it failed.
@@ -139,6 +161,33 @@ Measurement notes:
   never aborts the run.
 - Fastly usually strips `Surrogate-Key` from client responses; `surrogateKeyPresent` is only
   true when your VCL keeps it (e.g. on `Fastly-Debug`).
+
+### Browser collectors
+
+`browser` (Playwright) and `lighthouse` (Lighthouse 13 through Puppeteer) both drive the
+Chromium that `pnpm browser:install` puts on the `ms_playwright` volume (Chrome for Testing,
+new headless mode). Chromium starts on first use and once per `run` command, not per sample.
+
+- **`browser`**: one cold load per run in a fresh browser context (no cache, no cookies),
+  1280×720 viewport, **no CPU or network throttling**. It waits for `load`, then up to 5 s for
+  the network to go quiet, and reads the navigation timings and the Web Vitals observers it
+  installed before any page script ran. Good for comparing two environments on the same
+  machine; absolute numbers depend on the container's CPU.
+- **`lighthouse`**: a full audit per run (performance, accessibility, best practices, SEO).
+  `--lighthouse-preset mobile` (default, like PageSpeed Insights) emulates a phone with
+  simulated slow 4G and 4× CPU slowdown; `desktop` uses Lighthouse's desktop config. A page
+  Lighthouse cannot audit (e.g. a 404 or 500 document) fails the sample with Lighthouse's
+  error code. About 5–10 s per run.
+- Browser measurements run **one at a time** (a semaphore in the `Chromium` service), and the
+  CLI measures one URL at a time when a browser collector is selected, so pages never compete
+  for CPU.
+- Samples still need the run's HTTP request to succeed: if the shared fetch fails, the browser
+  collectors record that failure instead of loading the page.
+- `--header` values are added **only to requests to the measured URL's origin** (route
+  interception), so a staging password or a cache-bypass token never reaches analytics, CDNs
+  or other third parties. With headers the browser's HTTP cache is off, which does not matter
+  for cold loads. Redirects to another origin do not get the headers either. Lighthouse's own
+  `robots.txt` check is sent without them.
 
 ## How to add a collector
 
@@ -163,7 +212,9 @@ export const security: Collector = {
 }
 ```
 
-2. Add it to `builtinCollectors` in `packages/collectors/src/index.ts`.
+2. Add it to `builtinCollectors` in `packages/collectors/src/index.ts`. A collector that needs a
+   service declares it in its type, e.g. `Collector<Chromium>` (see `packages/browser`); the
+   runner passes the requirement through, and the CLI provides the layer.
 3. Add a fixture test in `packages/collectors/test/` (see `headers.test.ts`, or `nuxt.test.ts`
    for a collector that makes extra requests through `ctx.fetch` with a stub `PageFetcher`).
 
@@ -180,6 +231,8 @@ packages/
   core/        types, tagged errors, PageFetcher service (undici), runner, stats, compare,
                budgets, value formatting (`@perf-lab/core/format`, browser-safe)
   collectors/  html, headers, nuxt + the builtinCollectors registry
+  browser/     browser (Playwright) and lighthouse collectors, Chromium service; `./info`
+               exports their metric directions without loading Playwright or Lighthouse
   store/       Store service on Postgres (@effect/sql-pg), SQL migrations
   reports/     read models shared by the CLI and the UI: run detail, compare, catalog, trend
   cli/         effect/cli commands, formatting, entry point (NodeRuntime.runMain)
@@ -196,6 +249,11 @@ Effect design:
 - **Services**: `PageFetcher` (scoped undici `Agent`, closed when the run ends) and `Store`
   (Postgres, migrations applied when the layer is built). Both are `Context.Service` classes
   with static layers. Tests use `PageFetcher.stub` and a temp-schema `PgClient`.
+  `Chromium` holds two lazily launched browsers (`Effect.cached` over an `acquireRelease`
+  bound to the layer's scope: started on first use, closed with the run, a failed launch is
+  reported once per sample instead of retried) and a one-permit `Semaphore`. Playwright and
+  Lighthouse are imported dynamically, so commands that never start Chromium do not pay ~0.5 s
+  of module loading. The Lighthouse preset is a `Context.Reference` with `mobile` as default.
 - **Errors**: `Data.TaggedError`s (`FetchError`, `TimeoutError`, `CollectorError`,
   `StoreError`, `BudgetConfigError`, `InputError`, `ChecksFailed`). A failing URL or collector
   is captured with `Effect.result` and stored, never propagated. The teardown of
@@ -234,7 +292,9 @@ pnpm fmt          # oxfmt (fmt:check in CI)
 `pnpm perf-lab …` rebuilds incrementally before running, so it always runs current code.
 Vitest resolves workspace packages to their sources (`source` export condition) and needs no
 build. Store and integration tests create a throwaway schema (`perf_lab_test_*`, via
-`search_path`) and drop it afterwards.
+`search_path`) and drop it afterwards. The browser tests (`packages/browser/test`, plus one CLI
+run in the integration test) start real Chromium against local servers (~25 s); they need
+`pnpm browser:install`, which the devcontainer runs on creation.
 
 The UI e2e test (`apps/ui/test/e2e.test.ts`) runs `nuxt build` into `.nuxt-e2e`/`.output-e2e`
 (so it can run while `pnpm ui:dev` is up, ~10 s), seeds a throwaway schema and starts the
@@ -297,6 +357,12 @@ Runtime dependencies and why:
 - `effect`, `@effect/platform-node`, `@effect/sql-pg`: runtime, Node integration, Postgres
 - `undici`: HTTP/2, wire bytes, ALPN and timings that `fetch` does not expose
 - `node-html-parser`: fast HTML parsing for counting and extracting (no jsdom/cheerio)
+- `playwright-core` (browser collector): drives Chromium and installs the Chromium build it
+  is tested with (`playwright-core install`); `-core` because it downloads no browser on install
+- `lighthouse`: the audits and scores; there is no lighter way to get Lighthouse's numbers
+- `puppeteer-core` (already a Lighthouse dependency, same version): Lighthouse audits a
+  Puppeteer page, and only through that page can the extra headers be limited to the target
+  origin (Lighthouse's own `extraHeaders` go to every origin)
 
 - `nuxt`, `vue`, `vue-router` (UI only): SSR, routing, typed `useFetch`. No UI framework,
   CSS library or chart library: plain CSS tokens and a small hand-written SVG chart.
@@ -307,6 +373,10 @@ Dev-only tools besides the TypeScript/lint/test toolchain:
   per project as its docs recommend; no dependencies)
 - `typescript@6.0.3` + `vue-tsc` (UI only) for `.vue` type checking and the editor, see
   [Editor](#editor); `@effect/language-service` for Effect diagnostics in that editor
+
+Chromium's system libraries and fonts are installed in the image by
+`playwright-core install-deps chromium` (`.devcontainer/Dockerfile`). Its `PLAYWRIGHT_VERSION`
+must match `playwright-core` in `packages/browser/package.json`; a test fails when they differ.
 
 pnpm runs no dependency install scripts unless `pnpm-workspace.yaml` allows them under
 `allowBuilds`. The only one Nuxt brings is esbuild's, which just re-checks the platform
@@ -326,8 +396,14 @@ binary that its `@esbuild/<platform>` package already provides, so it is denied.
 - Postgres has no published port. It is reachable only as `db:5432` on the compose network,
   and its data lives on the `pgdata` volume (survives container rebuilds).
 - No SSH keys, cloud credentials or home directories are mounted.
+- The browser collectors load pages like a visitor: third-party scripts run and **analytics,
+  tag managers and A/B tools will count the visits**. Use a staging property, a consent-less
+  setup, or filter the user agent (`--user-agent`) in your analytics.
+- Chromium runs **without its sandbox** (`--no-sandbox`): the sandbox needs user namespaces,
+  which Docker's default seccomp profile blocks. The container is the isolation boundary; only
+  point the browser collectors at sites you trust.
 
 ## Roadmap
 
 - **Phase 3, Nuxt UI**: done (see [UI](#ui)).
-- **Phase 4, Lighthouse/Playwright collector**: see the notes in `.devcontainer/Dockerfile`.
+- **Phase 4, Lighthouse/Playwright collectors**: done (see [Browser collectors](#browser-collectors)).

@@ -14,14 +14,14 @@ ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 # No native build toolchain is needed: there is no native module in the dependency tree
 # (@effect/sql-pg speaks the Postgres protocol in TypeScript).
 
-# --- Phase 4 (Lighthouse / Playwright collector), NOT installed yet -------------------
-# Chromium needs system libraries. The simplest way is to let Playwright install them:
-#   RUN npx -y playwright@<pinned> install-deps chromium
-# which pulls in, among others: libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2
-#   libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2
-#   libpango-1.0-0 libcairo2 fonts-liberation fonts-noto-color-emoji
-# The browser binary itself should go to a named volume (PLAYWRIGHT_BROWSERS_PATH) and be
-# installed by `npx playwright install chromium` in postCreateCommand, not baked in here.
-# Chromium also needs more shared memory than Docker's 64 MB default: add to the `app`
-# service in docker-compose.yml either `shm_size: 1gb` or `ipc: host`.
-# --------------------------------------------------------------------------------------
+# System libraries and fonts for Chromium (browser and lighthouse collectors). Only the
+# libraries live in the image; the browser binary is downloaded by postCreateCommand into
+# the `ms_playwright` volume. Keep the version equal to playwright-core in
+# packages/browser/package.json (a test checks it).
+ARG PLAYWRIGHT_VERSION=1.65.2
+RUN npx -y playwright-core@${PLAYWRIGHT_VERSION} install-deps chromium \
+  && rm -rf /var/lib/apt/lists/* /root/.npm
+
+# Mount point of the `ms_playwright` volume. Created here, owned by `node`: otherwise Docker
+# creates the missing /home/node/.cache as root, and corepack can no longer write its cache.
+RUN mkdir -p /home/node/.cache/ms-playwright && chown -R node:node /home/node/.cache

@@ -1,4 +1,5 @@
-import { builtinCollectors, neutralMetrics } from "@perf-lab/collectors"
+import { browserCollectorInfo } from "@perf-lab/browser/info"
+import { builtinCollectors, higherIsBetterMetrics, neutralMetrics } from "@perf-lab/collectors"
 import {
   type BudgetConfig,
   type BudgetViolation,
@@ -38,6 +39,9 @@ export const runDetail = Effect.fn("reports.runDetail")(function* (runId: number
   return { run, results } satisfies RunDetail
 })
 
+/** Metadata only: the browser collectors' implementations (Playwright, Lighthouse) are not loaded. */
+const allCollectors = [...builtinCollectors, ...browserCollectorInfo]
+
 export interface CompareOptions {
   readonly budgets: BudgetConfig
   /** Overrides the default regression threshold (%) of the budgets file. */
@@ -64,7 +68,8 @@ export const compareReport = Effect.fn("reports.compareReport")(function* (
   })
   const comparison = compareRuns(a.results, b.results, {
     regression,
-    neutralMetrics: neutralMetrics(builtinCollectors),
+    neutralMetrics: neutralMetrics(allCollectors),
+    higherIsBetter: higherIsBetterMetrics(allCollectors),
   })
   return {
     runA: a.run,

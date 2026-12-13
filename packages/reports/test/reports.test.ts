@@ -16,6 +16,14 @@ const html = (url: string, rawBytes: number): CollectorResult => ({
   error: null,
 })
 
+const lighthouse = (performanceScore: number, lcpMs: number): CollectorResult => ({
+  url: "https://shop.test/lh/",
+  collector: "lighthouse",
+  metrics: { performanceScore: agg(performanceScore), lcpMs: agg(lcpMs) },
+  samples: [],
+  error: null,
+})
+
 /** Two runs of the same page on different hosts: B is 20% bigger. */
 const seed = Effect.gen(function* () {
   const store = yield* Store
@@ -68,6 +76,21 @@ describe("reports", () => {
 
         const series = yield* trend({ url: "https://staging.shop.test/de/", metric: "html.rawBytes", limit: 50 })
         expect(series.points.map((p) => [p.runId, p.value.median])).toEqual([[b, 12_000]])
+      }),
+    )
+
+    it.effect("treats a lower Lighthouse score as a regression, lower LCP as an improvement", () =>
+      Effect.gen(function* () {
+        const store = yield* Store
+        const newRun = (label: string) =>
+          store.createRun({ label, commitSha: null, toolVersion: "0.1.0", userAgent: "ua", config: {} })
+        const a = yield* newRun("lh-a")
+        yield* store.saveResults(a, [lighthouse(90, 3000)])
+        const b = yield* newRun("lh-b")
+        yield* store.saveResults(b, [lighthouse(80, 2000)])
+        const report = yield* compareReport(a, b, { budgets: emptyBudgetConfig, threshold: Option.none() })
+        const status = Object.fromEntries(report.comparison.urls[0]?.metrics.map((m) => [m.metric, m.status]) ?? [])
+        expect(status).toEqual({ "lighthouse.lcpMs": "improvement", "lighthouse.performanceScore": "regression" })
       }),
     )
 

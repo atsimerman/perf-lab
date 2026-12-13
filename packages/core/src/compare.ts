@@ -34,6 +34,8 @@ export interface CompareOptions {
   readonly regression: RegressionConfig
   /** Namespaced metrics without a better/worse direction (from the collectors). */
   readonly neutralMetrics?: ReadonlySet<string> | undefined
+  /** Namespaced metrics where higher is better (from the collectors). */
+  readonly higherIsBetter?: ReadonlySet<string> | undefined
 }
 
 const thresholdFor = (config: RegressionConfig, metric: string): RegressionThreshold => ({
@@ -41,18 +43,22 @@ const thresholdFor = (config: RegressionConfig, metric: string): RegressionThres
   ...config.metrics[metric],
 })
 
-/** Lower is better for every numeric metric that is not neutral. */
+/** Lower is better unless `higherIsBetter`; thresholds apply to the size of the change either way. */
 export const classify = (
   a: number,
   b: number,
   threshold: RegressionThreshold,
+  higherIsBetter = false,
 ): { readonly delta: number; readonly deltaPct: number | null; readonly status: DiffStatus } => {
   const delta = b - a
   const deltaPct = a === 0 ? null : (delta / Math.abs(a)) * 100
   // With A = 0 there is no meaningful percentage, so only the absolute threshold decides.
   const pctExceeded = (sign: 1 | -1) => deltaPct === null || sign * deltaPct > threshold.pct
-  if (delta !== 0 && delta > threshold.abs && pctExceeded(1)) return { delta, deltaPct, status: "regression" }
-  if (delta !== 0 && -delta > threshold.abs && pctExceeded(-1)) return { delta, deltaPct, status: "improvement" }
+  const [up, down]: [DiffStatus, DiffStatus] = higherIsBetter
+    ? ["improvement", "regression"]
+    : ["regression", "improvement"]
+  if (delta !== 0 && delta > threshold.abs && pctExceeded(1)) return { delta, deltaPct, status: up }
+  if (delta !== 0 && -delta > threshold.abs && pctExceeded(-1)) return { delta, deltaPct, status: down }
   return { delta, deltaPct, status: "unchanged" }
 }
 
@@ -76,7 +82,8 @@ const diffMetric = (
     if (options.neutralMetrics?.has(metric)) {
       return { metric, a, b, delta: b - a, deltaPct: null, status: a === b ? "unchanged" : "changed" }
     }
-    return { metric, a, b, ...classify(a, b, thresholdFor(options.regression, metric)) }
+    const higherIsBetter = options.higherIsBetter?.has(metric) ?? false
+    return { metric, a, b, ...classify(a, b, thresholdFor(options.regression, metric), higherIsBetter) }
   }
   return { metric, a, b, delta: null, deltaPct: null, status: a === b ? "unchanged" : "changed" }
 }

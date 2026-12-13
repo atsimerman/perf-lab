@@ -11,6 +11,7 @@
     { "path": "packages/core" },
     { "path": "packages/collectors" },
     { "path": "packages/store" },
+    { "path": "packages/browser" },
     { "path": "packages/reports" },
     { "path": "packages/cli" }
   ],

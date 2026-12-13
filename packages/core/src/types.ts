@@ -35,14 +35,24 @@ export interface RunContext {
   readonly fetch: (url: string, init?: FetchInit) => Effect.Effect<PageResponse, FetchError | TimeoutError>
 }
 
-export interface Collector {
+/** What `compare` needs to know about a collector, without its implementation. */
+export interface CollectorInfo {
   readonly name: string
-  readonly collect: (url: string, ctx: RunContext) => Effect.Effect<Metrics, CollectorError>
   /**
    * Numeric metrics without a "better" direction (e.g. HTTP status, cache age).
    * `compare` reports them as changed instead of regression/improvement.
    */
   readonly neutralMetrics?: ReadonlyArray<string> | undefined
+  /** Numeric metrics where a higher value is better (e.g. Lighthouse scores). Lower wins otherwise. */
+  readonly higherIsBetter?: ReadonlyArray<string> | undefined
+}
+
+/**
+ * Computes metrics for one URL and run. `R` lists the services the collector needs beyond
+ * the run context (browser collectors need a browser); the runner passes it through.
+ */
+export interface Collector<R = never> extends CollectorInfo {
+  readonly collect: (url: string, ctx: RunContext) => Effect.Effect<Metrics, CollectorError, R>
 }
 
 export interface NumericAggregate {

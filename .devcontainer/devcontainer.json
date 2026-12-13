@@ -8,7 +8,7 @@
   "shutdownAction": "stopCompose",
   // Runs on the host before compose starts, so `env_file: .env.local` always exists.
   "initializeCommand": "test -f .env.local || cp .env.example .env.local",
-  "postCreateCommand": "sudo chown -R node:node node_modules packages/*/node_modules apps/*/node_modules /home/node/.pnpm-store && if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else pnpm install; fi && pnpm build && pnpm perf-lab migrate",
+  "postCreateCommand": "sudo chown -R node:node node_modules packages/*/node_modules apps/*/node_modules /home/node/.pnpm-store /home/node/.cache/ms-playwright && if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else pnpm install; fi && pnpm browser:install && pnpm build && pnpm perf-lab migrate",
   // portless proxy: apps get http://<name>.localhost:1355 on random internal ports, so no
   // fixed app port (like 3000) is claimed on the host. Starting it is idempotent.
   "postStartCommand": "pnpm exec portless proxy start",

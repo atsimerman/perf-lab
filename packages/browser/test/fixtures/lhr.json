@@ -1,0 +1,26 @@
+{
+  "lighthouseVersion": "13.7.0",
+  "categories": {
+    "performance": { "score": 0.93 },
+    "accessibility": { "score": 0.94 },
+    "best-practices": { "score": 0.92 },
+    "seo": { "score": 0.82 }
+  },
+  "audits": {
+    "first-contentful-paint": { "numericValue": 750.5 },
+    "largest-contentful-paint": { "numericValue": 1200.25 },
+    "total-blocking-time": { "numericValue": 34 },
+    "cumulative-layout-shift": { "numericValue": 0.16, "details": { "type": "debugdata" } },
+    "speed-index": { "numericValue": 800 },
+    "interactive": { "numericValue": 1434.5 },
+    "server-response-time": { "numericValue": 12, "details": { "type": "opportunity" } },
+    "render-blocking-insight": { "numericValue": 149, "details": { "type": "table" } },
+    "mainthread-work-breakdown": { "numericValue": 244.2, "details": { "type": "table" } },
+    "bootup-time": { "numericValue": 84.7, "details": { "type": "table" } },
+    "total-byte-weight": { "numericValue": 108916, "details": { "type": "table" } },
+    "unused-javascript": { "numericValue": 0, "details": { "type": "opportunity", "overallSavingsBytes": 20480 } },
+    "unused-css-rules": { "numericValue": 0, "details": { "type": "opportunity", "overallSavingsBytes": 0 } },
+    "dom-size-insight": { "numericValue": 6, "details": { "type": "table" } },
+    "diagnostics": { "details": { "type": "debugdata", "items": [{ "numRequests": 4, "numScripts": 1 }] } }
+  }
+}

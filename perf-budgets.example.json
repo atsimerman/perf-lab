@@ -10,6 +10,7 @@
   "budgets": [
     { "url": "/", "html.brotliBytes": { "max": 40000 }, "headers.status": { "eq": 200 } },
     { "url": "/**", "nuxt.nuxtDataBytes": { "max": 150000 }, "html.inlineScriptBytes": { "max": 200000 } },
-    { "url": "https://www.example.com/**", "headers.contentEncoding": { "eq": "br" } }
+    { "url": "https://www.example.com/**", "headers.contentEncoding": { "eq": "br" } },
+    { "url": "/**", "lighthouse.performanceScore": { "min": 70 }, "browser.hydrationMismatch": { "eq": false } }
   ]
 }

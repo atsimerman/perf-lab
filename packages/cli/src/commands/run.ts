@@ -11,11 +11,12 @@ import {
   redactHeaders,
   runUrls,
 } from "@perf-lab/core"
+import { Chromium, LighthouseSettings } from "@perf-lab/browser"
 import { Store } from "@perf-lab/store"
 import { Console, Duration, Effect, Option, Schema } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { color, formatValue, table } from "../format.ts"
-import { readUrlFile, selectCollectors } from "../inputs.ts"
+import { readUrlFile, selectCollectors, usesBrowser } from "../inputs.ts"
 import { loadBudgets } from "@perf-lab/reports"
 import { type PgLayer, jsonFlag, printJson, reportErrors, storeLayer } from "../output.ts"
 import { VERSION } from "../version.ts"
@@ -46,7 +47,10 @@ const config = {
     Flag.atLeast(0),
     Flag.withDescription('Extra request header "Name: value" (repeatable)'),
   ),
-  userAgent: Flag.String("user-agent").pipe(Flag.withDefault(`perf-lab/${VERSION}`)),
+  userAgent: Flag.String("user-agent").pipe(
+    Flag.withDescription(`User agent (default: perf-lab/${VERSION} for HTTP requests, the browser's own in Chromium)`),
+    Flag.optional,
+  ),
   warmup: Flag.Boolean("warmup").pipe(
     Flag.withDefault(false),
     Flag.withDescription("Send one unrecorded request per URL first"),
@@ -58,8 +62,14 @@ const config = {
   ),
   retries: Flag.Int("retries").pipe(Flag.withSchema(NonNegativeInt), Flag.withDefault(2)),
   collectors: Flag.String("collectors").pipe(
-    Flag.withDescription("Comma-separated subset, e.g. html,nuxt"),
+    Flag.withDescription(
+      "Comma-separated, e.g. html,nuxt (default: html,headers,nuxt). Opt-in: browser, lighthouse (Chromium)",
+    ),
     Flag.optional,
+  ),
+  lighthousePreset: Flag.Literals("lighthouse-preset", ["mobile", "desktop"]).pipe(
+    Flag.withDefault("mobile"),
+    Flag.withDescription("Lighthouse device and throttling preset"),
   ),
   budgets: Flag.String("budgets").pipe(
     Flag.withDescription("Budgets file (default: ./perf-budgets.json if present)"),
@@ -78,10 +88,11 @@ const metric = (r: CollectorResult | undefined, name: string): string => {
 
 const printRunTable = (runId: number, results: ReadonlyArray<CollectorResult>) => {
   const urls = [...new Set(results.map((r) => r.url))]
+  const browserColumns = results.some((r) => r.collector === "browser" || r.collector === "lighthouse")
   const rows = urls.map((url) => {
     const of = (collector: string) => results.find((r) => r.url === url && r.collector === collector)
     const html = of("html")
-    const okRuns = html ? html.samples.filter((s) => s.ok).length : 0
+    const okRuns = (html ?? results.find((r) => r.url === url))?.samples.filter((s) => s.ok).length ?? 0
     const failed = results.some((r) => r.url === url && r.error !== null)
     const caches = [...new Set((html ?? results.find((r) => r.url === url))?.samples.map((s) => s.cache || "-"))].join(
       "/",
@@ -95,7 +106,10 @@ const printRunTable = (runId: number, results: ReadonlyArray<CollectorResult>) =
       metric(html, "brotliBytes"),
       metric(html, "domNodes"),
       metric(of("nuxt"), "nuxtDataBytes"),
-      `${okRuns}/${html?.samples.length ?? 0}`,
+      ...(browserColumns
+        ? [metric(of("browser") ?? of("lighthouse"), "lcpMs"), metric(of("lighthouse"), "performanceScore")]
+        : []),
+      `${okRuns}/${(html ?? results.find((r) => r.url === url))?.samples.length ?? 0}`,
     ]
   })
   return Console.log(
@@ -111,6 +125,12 @@ const printRunTable = (runId: number, results: ReadonlyArray<CollectorResult>) =
           { header: "br", align: "right" },
           { header: "dom", align: "right" },
           { header: "nuxt data", align: "right" },
+          ...(browserColumns
+            ? [
+                { header: "lcp", align: "right" as const },
+                { header: "lh score", align: "right" as const },
+              ]
+            : []),
           { header: "ok", align: "right" },
         ],
         rows,
@@ -135,10 +155,20 @@ const handler = (pg: PgLayer) =>
         if (parsed) headers[parsed[0]] = parsed[1]
       }
 
+      const browser = usesBrowser(collectors)
+      // Browser collectors measure one page at a time, and parallel HTTP requests would
+      // compete with Chromium for CPU and skew its timings.
+      const concurrency = browser ? 1 : input.concurrency
+      if (browser && input.concurrency > 1 && !input.json) {
+        yield* Console.error(color("dim", "browser collectors selected: measuring one URL at a time"))
+      }
+      const lighthouse = collectors.some((c) => c.name === "lighthouse")
+      const userAgent = Option.getOrElse(input.userAgent, () => `perf-lab/${VERSION}`)
+
       const options: RunOptions = {
         urls,
         runs: input.runs,
-        concurrency: input.concurrency,
+        concurrency,
         label: input.label,
         warmup: input.warmup,
         timeout: input.timeout,
@@ -149,7 +179,7 @@ const handler = (pg: PgLayer) =>
         label: input.label,
         commitSha: Option.getOrNull(input.commit),
         toolVersion: VERSION,
-        userAgent: input.userAgent,
+        userAgent,
         config: {
           urls,
           runs: options.runs,
@@ -159,6 +189,8 @@ const handler = (pg: PgLayer) =>
           retries: options.retries,
           collectors: collectors.map((c) => c.name),
           headers: redactHeaders(headers),
+          ...(browser ? { browserUserAgent: Option.getOrElse(input.userAgent, () => "browser default") } : {}),
+          ...(lighthouse ? { lighthousePreset: input.lighthousePreset } : {}),
         },
       })
       const progress = (results: ReadonlyArray<CollectorResult>) =>
@@ -166,7 +198,14 @@ const handler = (pg: PgLayer) =>
 
       const results = yield* runUrls(options, collectors, (urlResults) =>
         store.saveResults(runId, urlResults).pipe(Effect.andThen(progress(urlResults))),
-      ).pipe(Effect.provide(PageFetcher.layer({ headers, userAgent: input.userAgent })))
+      ).pipe(
+        Effect.provideService(LighthouseSettings, { preset: input.lighthousePreset }),
+        Effect.provide([
+          PageFetcher.layer({ headers, userAgent }),
+          // Lazy: Chromium only starts if a browser collector runs.
+          Chromium.layer({ headers, userAgent: Option.getOrUndefined(input.userAgent), timeout: input.timeout }),
+        ]),
+      )
       yield* store.finishRun(runId)
 
       const violations: ReadonlyArray<BudgetViolation> = checkBudgets(results, budgets.budgets)

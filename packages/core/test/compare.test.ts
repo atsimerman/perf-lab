@@ -23,6 +23,12 @@ describe("classify", () => {
     expect(classify(100, 90, { pct: 5, abs: 0 }).status).toBe("improvement")
   })
 
+  it("flips the direction for higher-is-better metrics", () => {
+    expect(classify(90, 80, { pct: 0, abs: 2 }, true).status).toBe("regression")
+    expect(classify(80, 90, { pct: 0, abs: 2 }, true).status).toBe("improvement")
+    expect(classify(90, 89, { pct: 0, abs: 2 }, true).status).toBe("unchanged")
+  })
+
   it("computes delta and pct, with null pct when A is 0", () => {
     expect(classify(200, 250, { pct: 5, abs: 0 })).toEqual({ delta: 50, deltaPct: 25, status: "regression" })
     expect(classify(0, 10, { pct: 5, abs: 0 })).toEqual({ delta: 10, deltaPct: null, status: "regression" })
@@ -73,5 +79,19 @@ describe("compareRuns", () => {
     ]
     const c = compareRuns(both, both, { regression })
     expect(c.urls.map((u) => u.key).toSorted()).toEqual(["https://a.example.com/", "https://b.example.com/"])
+  })
+})
+
+describe("compareRuns with higher-is-better metrics", () => {
+  it("reports a lower Lighthouse score as a regression", () => {
+    const a = [result("https://a.test/", "lighthouse", { performanceScore: agg(90), lcpMs: agg(2000) })]
+    const b = [result("https://b.test/", "lighthouse", { performanceScore: agg(70), lcpMs: agg(1500) })]
+    const { urls, regressions, improvements } = compareRuns(a, b, {
+      regression,
+      higherIsBetter: new Set(["lighthouse.performanceScore"]),
+    })
+    const byName = Object.fromEntries(urls[0]?.metrics.map((m) => [m.metric, m.status]) ?? [])
+    expect(byName).toEqual({ "lighthouse.lcpMs": "improvement", "lighthouse.performanceScore": "regression" })
+    expect({ regressions, improvements }).toEqual({ regressions: 1, improvements: 1 })
   })
 })

@@ -9,12 +9,15 @@ const group = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 })
 export const formatBytes = (bytes: number): string =>
   Math.abs(bytes) < 1000 ? `${group.format(bytes)} B` : `${group.format(bytes / 1000)} kB`
 
-/** Unit-aware rendering based on the metric name: `*Bytes` and `*Ms`. */
+const shift = new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 })
+
+/** Unit-aware rendering based on the metric name: `*Bytes`, `*Ms` and `cls` (layout shift score). */
 export const formatValue = (metric: string, value: MetricValue | null | undefined): string => {
   if (value === null || value === undefined) return "-"
   if (typeof value !== "number") return value === "" ? '""' : String(value)
   if (metric.endsWith("Bytes")) return formatBytes(value)
   if (metric.endsWith("Ms")) return `${group.format(value)} ms`
+  if (metric === "cls" || metric.endsWith(".cls")) return shift.format(value)
   return group.format(value)
 }
 

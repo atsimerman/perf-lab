@@ -9,6 +9,8 @@ services:
     # A real init as PID 1 reaps orphaned processes. Without it, dev servers whose parent
     # shell exits stay as zombies, and portless keeps their routes ("already registered").
     init: true
+    # Chromium keeps renderer memory in /dev/shm; Docker's 64 MB default crashes large pages.
+    shm_size: 1gb
     user: node
     env_file:
       - ../.env.local
@@ -30,7 +32,10 @@ services:
       - node_modules_cli:/workspaces/perf-lab/packages/cli/node_modules
       - node_modules_reports:/workspaces/perf-lab/packages/reports/node_modules
       - node_modules_ui:/workspaces/perf-lab/apps/ui/node_modules
+      - node_modules_browser:/workspaces/perf-lab/packages/browser/node_modules
       - pnpm_store:/home/node/.pnpm-store
+      # Chromium for the browser collectors (installed by postCreateCommand, ~420 MB).
+      - ms_playwright:/home/node/.cache/ms-playwright
     depends_on:
       db:
         condition: service_healthy
@@ -56,5 +61,7 @@ volumes:
   node_modules_cli:
   node_modules_reports:
   node_modules_ui:
+  node_modules_browser:
   pnpm_store:
+  ms_playwright:
   pgdata:

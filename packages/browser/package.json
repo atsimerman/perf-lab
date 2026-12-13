@@ -1,0 +1,25 @@
+{
+  "name": "@perf-lab/browser",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./info": {
+      "source": "./src/info.ts",
+      "types": "./dist/info.d.ts",
+      "default": "./dist/info.js"
+    }
+  },
+  "dependencies": {
+    "@perf-lab/core": "workspace:*",
+    "effect": "4.2.0",
+    "lighthouse": "13.7.0",
+    "playwright-core": "1.65.2",
+    "puppeteer-core": "26.0.0"
+  }
+}

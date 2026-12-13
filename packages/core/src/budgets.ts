@@ -49,15 +49,42 @@ export interface BudgetConfig {
   readonly budgets: ReadonlyArray<Budget>
 }
 
+const timing = (pct: number, abs: number, ...metrics: ReadonlyArray<string>) =>
+  Object.fromEntries(metrics.map((metric) => [metric, { pct, abs }]))
+
 /**
- * 5% for sizes and counts. Timings are noisy over the network, so they need both +25%
- * and +50 ms before counting as a regression. A budgets file can override any of these.
+ * 5% for sizes and counts. Timings are noisy, so they need both a relative and an absolute
+ * change before counting as a regression: +25% and +50 ms over the network and in a real
+ * browser, +10% and +100 ms for Lighthouse's simulated (less noisy) timings. Lighthouse scores
+ * (0-100) need a change of more than 2 points. A budgets file can override any of these.
  */
 export const defaultRegression: RegressionConfig = {
   default: { pct: 5, abs: 0 },
   metrics: {
-    "html.ttfbMs": { pct: 25, abs: 50 },
-    "html.totalMs": { pct: 25, abs: 50 },
+    ...timing(25, 50, "html.ttfbMs", "html.totalMs"),
+    ...timing(
+      25,
+      50,
+      ...["ttfbMs", "fcpMs", "lcpMs", "domContentLoadedMs", "loadMs", "totalBlockingMs"].map((m) => `browser.${m}`),
+    ),
+    "browser.cls": { pct: 25, abs: 0.02 },
+    ...timing(
+      10,
+      100,
+      ...[
+        "ttfbMs",
+        "fcpMs",
+        "lcpMs",
+        "tbtMs",
+        "speedIndexMs",
+        "interactiveMs",
+        "renderBlockingMs",
+        "mainThreadMs",
+        "jsBootupMs",
+      ].map((m) => `lighthouse.${m}`),
+    ),
+    "lighthouse.cls": { pct: 10, abs: 0.01 },
+    ...timing(0, 2, ...["performance", "accessibility", "bestPractices", "seo"].map((c) => `lighthouse.${c}Score`)),
   },
 }
 

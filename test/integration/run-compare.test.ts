@@ -143,6 +143,69 @@ describe("run → compare (local fixture server, temp Postgres schema)", () => {
     }),
   )
 
+  it.live(
+    "measures in Chromium when the browser collectors are selected",
+    () =>
+      Effect.gen(function* () {
+        const site = yield* server
+        const run = yield* cli
+        const result = yield* run([
+          "run",
+          `${site.url}/`,
+          `${site.url}/missing`,
+          "--label",
+          "browser",
+          "--runs",
+          "1",
+          "--concurrency",
+          "4",
+          "--collectors",
+          "headers,browser,lighthouse",
+          "--lighthouse-preset",
+          "desktop",
+          "--json",
+        ])
+        expect(result.code).toBe(0)
+        const out = json(result.stdout) as {
+          runId: number
+          results: ReadonlyArray<{
+            url: string
+            collector: string
+            error: string | null
+            metrics: Record<string, unknown>
+          }>
+        }
+        const of = (path: string, collector: string) =>
+          out.results.find((r) => r.url === `${site.url}${path}` && r.collector === collector)
+        expect(out.results.map((r) => r.collector)).toEqual([
+          "headers",
+          "browser",
+          "lighthouse",
+          "headers",
+          "browser",
+          "lighthouse",
+        ])
+        expect(of("/", "browser")?.error).toBeNull()
+        expect(of("/", "browser")?.metrics["lcpMs"]).toMatchObject({ n: 1 })
+        expect(of("/", "lighthouse")?.metrics["preset"]).toBe("desktop")
+        expect(of("/", "lighthouse")?.metrics["performanceScore"]).toMatchObject({ n: 1 })
+        // A 404 page is measured by the browser, but Lighthouse refuses to audit it.
+        expect(of("/missing", "browser")?.metrics["status"]).toMatchObject({ median: 404 })
+        expect(of("/missing", "lighthouse")?.error).toMatch(/ERRORED_DOCUMENT_REQUEST/)
+
+        const shown = json((yield* run(["show", String(out.runId), "--json"])).stdout) as {
+          run: { config: Record<string, unknown> }
+        }
+        expect(shown.run.config).toMatchObject({
+          concurrency: 1,
+          browserUserAgent: "browser default",
+          lighthousePreset: "desktop",
+          collectors: ["headers", "browser", "lighthouse"],
+        })
+      }),
+    { timeout: 120_000 },
+  )
+
   it.live("exits 2 with a JSON error for bad input", () =>
     Effect.gen(function* () {
       const run = yield* cli
@@ -151,6 +214,22 @@ describe("run → compare (local fixture server, temp Postgres schema)", () => {
       expect(json(missing.stdout)).toEqual({ error: { _tag: "RunNotFound", message: "run #424242 not found" } })
       expect((yield* run(["run", "--label", "x", "--json"])).code).toBe(2)
       expect((yield* run(["run", "ftp://nope", "--label", "x"])).code).toBe(2)
+      const unknown = yield* run([
+        "run",
+        "http://127.0.0.1:1/",
+        "--label",
+        "x",
+        "--collectors",
+        "html,chrome",
+        "--json",
+      ])
+      expect(unknown.code).toBe(2)
+      expect(json(unknown.stdout)).toMatchObject({
+        error: {
+          _tag: "InputError",
+          message: expect.stringMatching(/chrome.*known: html, headers, nuxt, browser, lighthouse/),
+        },
+      })
     }),
   )
 })

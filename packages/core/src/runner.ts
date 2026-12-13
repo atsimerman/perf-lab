@@ -69,10 +69,10 @@ const failedSample = (run: number, attempts: number, error: { _tag: string; mess
 })
 
 /** Measures one URL: optional warm-up, then `runs` sequential runs, each shared by all collectors. */
-export const measureUrl = Effect.fn("measureUrl")(function* (
+export const measureUrl = Effect.fn("measureUrl")(function* <R>(
   url: string,
   options: RunOptions,
-  collectors: ReadonlyArray<Collector>,
+  collectors: ReadonlyArray<Collector<R>>,
 ) {
   const fetcher = yield* PageFetcher
   const request = makeRequester(fetcher, options)
@@ -122,11 +122,11 @@ export const measureUrl = Effect.fn("measureUrl")(function* (
  * those failures end up in the results. `onUrl` runs as soon as a URL is done (e.g. to store it),
  * and only its own errors can fail the whole effect.
  */
-export const runUrls = <E, R>(
+export const runUrls = <E, R, RC = never>(
   options: RunOptions,
-  collectors: ReadonlyArray<Collector>,
+  collectors: ReadonlyArray<Collector<RC>>,
   onUrl: (results: ReadonlyArray<CollectorResult>) => Effect.Effect<void, E, R>,
-): Effect.Effect<ReadonlyArray<CollectorResult>, E, R | PageFetcher> =>
+): Effect.Effect<ReadonlyArray<CollectorResult>, E, R | RC | PageFetcher> =>
   Effect.forEach(options.urls, (url) => measureUrl(url, options, collectors).pipe(Effect.tap(onUrl)), {
     concurrency: options.concurrency,
   }).pipe(Effect.map((perUrl) => perUrl.flat()))

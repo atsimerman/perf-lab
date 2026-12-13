@@ -11,6 +11,7 @@
     }
   },
   "dependencies": {
+    "@perf-lab/browser": "workspace:*",
     "@perf-lab/collectors": "workspace:*",
     "@perf-lab/core": "workspace:*",
     "@perf-lab/store": "workspace:*",
